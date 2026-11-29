@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -45,7 +46,7 @@ cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
 dry_run = "--dry-run" in sys.argv
 plan_id = None
 _args = sys.argv[1:]
-if _args[:1] == ["--plan"] and len(_args) == 2 and not _args[1].startswith("-"):
+if _args[:1] == ["--plan"] and len(_args) == 2 and _args[1] and not _args[1].startswith("-"):
     plan_id = _args[1]
 elif _args not in ([], ["--dry-run"]):
     sys.exit("usage: adopt_all.py [--dry-run | --plan ID]")
@@ -125,12 +126,20 @@ def copy_state(src, dst):
     """
     dst.mkdir(parents=True, exist_ok=True)
     for entry in sorted(src.iterdir()):
-        if entry.name in ("vendor", "cache") or entry.name.endswith(".lock"):
+        if entry.name in ("vendor", "cache") or entry.name.endswith((".lock", ".tmp")):
             continue
-        if entry.is_dir():
+        try:
+            mode = entry.stat().st_mode          # follows a link; raises, never guesses
+        except FileNotFoundError:
+            continue                             # a broken link, or gone since the listing
+        if stat.S_ISDIR(mode):
             copy_state(entry, dst / entry.name)
-        elif entry.is_file():
-            shutil.copyfile(entry, dst / entry.name)   # a failed copy stops the run
+        elif stat.S_ISREG(mode):
+            try:
+                shutil.copyfile(entry, dst / entry.name)
+            except FileNotFoundError:
+                continue
+            # any other error (permissions, disk) stops the run
 
 
 def sandbox(tmp):

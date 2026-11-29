@@ -179,7 +179,7 @@ lap.close()
 bad = lap_bad = Laptop()
 for flags in (["--plan"], ["--plan", "--dry-run"], ["--dry-run", "--plan", "abc"],
               ["--plan=abc"], ["--dry-run", "--oops"], ["--plan", "abc", "--plan"],
-              ["--plan", "abc", "abc"]):
+              ["--plan", "abc", "abc"], ["--plan", ""]):
     r = bad.adopt(*flags)
     check(f"{' '.join(flags)} is a usage error that renames nothing",
           r.returncode != 0 and "usage" in r.stderr, f"rc {r.returncode}, {r.stderr!r}")
@@ -237,6 +237,12 @@ lap.start()
 missing = lap.cfg / "later-areas.json"
 lap.adopt("--dry-run", extra={"CAN_AREAS": str(missing)})
 check("a dry run never creates the CAN_AREAS file", not missing.exists())
+# ... and a real area roster at that path is copied, not grown in place
+roster = lap.cfg / "later-areas.json"
+roster.write_text(json.dumps({"areas": {"a": {"paths": ["/"], "roster": ["Only"]}}}))
+before = roster.read_bytes()
+lap.adopt("--dry-run", extra={"CAN_AREAS": str(roster)})
+check("and leaves one that exists as it was", roster.read_bytes() == before)
 lap.close()
 
 # --- an owner's /rename between read and write is not reverted ------------------
@@ -254,6 +260,8 @@ def pick(cwd, session_id=""):
     if {mode!r} == "rename":
         rec.update(name="Custom", nameSource="user")
     elif {mode!r} == "same":
+        sessions = Path({peer!r}).parent.parent / "agent-names" / "sessions.json"
+        sessions.write_text(json.dumps({{rec["sessionId"]: {{"name": rec["name"]}}}}))
         return rec["name"]
     elif {mode!r} == "swap":
         rec["sessionId"] = "another-session"
