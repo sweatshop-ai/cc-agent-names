@@ -10,7 +10,6 @@
   ends with a plan id; `adopt_all.py --plan ID` rehearses first and refuses,
   writing nothing, if the sessions changed since the preview. The preview's
   copy of the state follows symlinks instead of keeping them.
-
 - **Codex sessions get a name from the shared registry**: `scripts/codex_session.py`
   reserves one on `SessionStart` and releases it on `SessionEnd`; a bad session id or
   a missing Codex process is a one-line error. See "Codex sessions" in the README.
