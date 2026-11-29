@@ -255,7 +255,7 @@ import adopt_all
 from pathlib import Path
 peer = Path({peer!r})
 
-def pick(cwd, session_id=""):
+def pick(cwd, session_id="", rec=None):
     rec = json.loads(peer.read_text())
     if {mode!r} == "rename":
         rec.update(name="Custom", nameSource="user")
