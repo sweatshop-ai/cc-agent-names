@@ -4,14 +4,14 @@
 `$CLAUDE_CONFIG_DIR/agent-names/areas.json` (or the file `CAN_AREAS` names):
 
     {"areas": {
-      "thinkingtoo/klium": {"paths": ["~/Projects/thinkingtoo*/clients/klium"],
+      "acme/bolt": {"paths": ["~/Projects/acme*/clients/bolt"],
                             "roster": ["Dmitri", "Leila", "Tomas"]}
     }}
 
 A session belongs to an area when its directory is a path glob of the area or
 lies anywhere under one. A glob is matched one path component at a time, so `*`
-never crosses a `/`: `~/Projects/thinkingtoo*` covers the main checkout and
-every `thinkingtoo-wt-*` worktree beside it, and everything below them. When
+never crosses a `/`: `~/Projects/acme*` covers the main checkout and
+every `acme-wt-*` worktree beside it, and everything below them. When
 several areas match, the one whose glob has the most components wins, so a
 client folder beats the repo family it lives in.
 

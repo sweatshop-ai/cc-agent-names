@@ -8,7 +8,7 @@ worktree of it counts as the same area. Each area has a small roster: the first
 free name goes to the next session, a parallel session takes the next one, and
 a spent roster grows by a free name that stays in it for good. The cases are
 the ones the prototype settled (`14-names-per-client.html`): three worktrees of
-clients/klium and four sessions, the growing roster, the same names back the
+clients/bolt and four sessions, the growing roster, the same names back the
 next day, and a resident named by `CAN_NAME`.
 """
 import json
@@ -119,19 +119,19 @@ class Laptop:
         self.tmp.cleanup()
 
 
-KLIUM = {"thinkingtoo/klium": {"paths": ["~/Projects/thinkingtoo*/clients/klium"],
+BOLT = {"acme/bolt": {"paths": ["~/Projects/acme*/clients/bolt"],
                                "roster": ["Dmitri", "Leila", "Tomas"]}}
-WORKTREES = ["Projects/thinkingtoo/clients/klium",
-             "Projects/thinkingtoo-wt-chiara/clients/klium",
-             "Projects/thinkingtoo-wt-bf/clients/klium/blog"]
+WORKTREES = ["Projects/acme/clients/bolt",
+             "Projects/acme-wt-chiara/clients/bolt",
+             "Projects/acme-wt-bf/clients/bolt/blog"]
 
 
 # --- three worktrees, three sessions ----------------------------------------
 
-lap = Laptop(KLIUM)
+lap = Laptop(BOLT)
 sids = [lap.start(lap.path(w)) for w in WORKTREES]
 got = [lap.name(s) for s in sids]
-check("three sessions in three worktrees of clients/klium are Dmitri, Leila, Tomas",
+check("three sessions in three worktrees of clients/bolt are Dmitri, Leila, Tomas",
       got == ["Dmitri", "Leila", "Tomas"], f"got {got}")
 print(f"     {', '.join(got)}")
 
@@ -142,9 +142,9 @@ newcomer = lap.name(fourth)
 check("a fourth session gets a new name, not a suffix",
       newcomer in ROSTER and newcomer not in got, f"got {newcomer!r}")
 check("and the new name joins the area's roster for good",
-      lap.roster("thinkingtoo/klium") == ["Dmitri", "Leila", "Tomas", newcomer],
-      f"roster is {lap.roster('thinkingtoo/klium')}")
-print(f"     fourth: {newcomer}; roster now {', '.join(lap.roster('thinkingtoo/klium'))}")
+      lap.roster("acme/bolt") == ["Dmitri", "Leila", "Tomas", newcomer],
+      f"roster is {lap.roster('acme/bolt')}")
+print(f"     fourth: {newcomer}; roster now {', '.join(lap.roster('acme/bolt'))}")
 
 # --- the next day -------------------------------------------------------------
 
@@ -156,14 +156,14 @@ check("the next day the first session is Dmitri again, and the same four come ba
       got == ["Dmitri", "Leila", "Tomas", newcomer], f"got {got}")
 print(f"     next day: {', '.join(got)}")
 check("and the roster does not grow again",
-      lap.roster("thinkingtoo/klium") == ["Dmitri", "Leila", "Tomas", newcomer],
-      f"roster is {lap.roster('thinkingtoo/klium')}")
+      lap.roster("acme/bolt") == ["Dmitri", "Leila", "Tomas", newcomer],
+      f"roster is {lap.roster('acme/bolt')}")
 lap.close()
 
 # --- the newcomer is nobody else's --------------------------------------------
 
 taken_elsewhere = [n for n in ROSTER if n not in ("Dmitri", "Leila", "Tomas")][:-3]
-lap = Laptop(dict(KLIUM, other={"paths": ["~/elsewhere"], "roster": taken_elsewhere}))
+lap = Laptop(dict(BOLT, other={"paths": ["~/elsewhere"], "roster": taken_elsewhere}))
 for w in WORKTREES:
     lap.start(lap.path(w))
 fourth = lap.start(lap.path(WORKTREES[0]))
@@ -174,13 +174,13 @@ lap.close()
 
 # --- deepest match wins, and the rest stays per project -----------------------
 
-lap = Laptop(dict(KLIUM, thinkingtoo={"paths": ["~/Projects/thinkingtoo*"],
+lap = Laptop(dict(BOLT, acme={"paths": ["~/Projects/acme*"],
                                       "roster": ["Amir", "Yuki"]}))
-klium = lap.start(lap.path("Projects/thinkingtoo-wt-bf/clients/klium"))
-docs = lap.start(lap.path("Projects/thinkingtoo-wt-bf/docs"))
+bolt = lap.start(lap.path("Projects/acme-wt-bf/clients/bolt"))
+docs = lap.start(lap.path("Projects/acme-wt-bf/docs"))
 check("a client folder beats the repo family it lives in",
-      lap.name(klium) == "Dmitri" and lap.name(docs) == "Amir",
-      f"klium {lap.name(klium)!r}, docs {lap.name(docs)!r}")
+      lap.name(bolt) == "Dmitri" and lap.name(docs) == "Amir",
+      f"bolt {lap.name(bolt)!r}, docs {lap.name(docs)!r}")
 outside = lap.start(lap.path("Projects/elsewhere"))
 projects = json.loads((lap.cfg / "agent-names" / "projects.json").read_text())
 check("a path no area matches is named per project, as before",
@@ -193,7 +193,7 @@ lap.close()
 
 # --- a session keeps its own name -------------------------------------------
 
-lap = Laptop(KLIUM)
+lap = Laptop(BOLT)
 first = lap.start(lap.path(WORKTREES[0]))
 second = lap.start(lap.path(WORKTREES[1]))
 lap.stop(first)
@@ -205,7 +205,7 @@ lap.close()
 
 # --- an area roster when names.txt is empty ----------------------------------
 
-lap = Laptop(KLIUM)
+lap = Laptop(BOLT)
 (lap.cfg / "agent-names" / "names.txt").write_text("# only areas\n")
 sids = [lap.start(lap.path(w)) for w in WORKTREES]
 spent = lap.start(lap.path(WORKTREES[0]))
@@ -229,7 +229,7 @@ lap.close()
 # Every free name outside the areas is already some project's: the new project
 # borrows one of those rather than a name an area's roster holds.
 
-lap = Laptop(KLIUM)
+lap = Laptop(BOLT)
 (lap.cfg / "agent-names" / "names.txt").write_text("Dmitri\nLeila\nTomas\nAnn\nBob\n")
 (lap.cfg / "agent-names" / "projects.json").write_text(json.dumps(
     {"/p/one": {"name": "Ann", "last_used": 1}, "/p/two": {"name": "Bob", "last_used": 1}}))
@@ -244,16 +244,16 @@ lap.close()
 
 # --- a hand-edited areas.json with mistakes -----------------------------------
 
-lap = Laptop(dict(KLIUM, typo={"paths": ["~/Projects/typo"], "roster": "Zed"},
+lap = Laptop(dict(BOLT, typo={"paths": ["~/Projects/typo"], "roster": "Zed"},
                   worse={"paths": "~/Projects/worse", "roster": 7}))
 typo = lap.start(lap.path("Projects/typo"))
 worse = lap.start(lap.path("Projects/worse"))
-klium = lap.start(lap.path(WORKTREES[0]))
+bolt = lap.start(lap.path(WORKTREES[0]))
 check("a roster written as a string is not read letter by letter",
       lap.name(typo) in ROSTER and len(lap.name(typo)) > 1, f"got {lap.name(typo)!r}")
 check("a malformed area does not stop naming",
-      lap.name(worse) in ROSTER and lap.name(klium) == "Dmitri",
-      f"worse {lap.name(worse)!r}, klium {lap.name(klium)!r}")
+      lap.name(worse) in ROSTER and lap.name(bolt) == "Dmitri",
+      f"worse {lap.name(worse)!r}, bolt {lap.name(bolt)!r}")
 lap.close()
 
 # --- a roster name that names.txt does not have -------------------------------
@@ -274,7 +274,7 @@ lap.close()
 # A night job on the box is a headless `claude -p` run with CAN_NAME=James in
 # its service unit. Every run is James, wherever it starts, with no roster draw.
 
-lap = Laptop(KLIUM)
+lap = Laptop(BOLT)
 james = {"CAN_NAME": "James"}
 runs = []
 for _ in range(3):
@@ -285,8 +285,8 @@ check("CAN_NAME=James registers as James on every run",
       runs == ["James"] * 3, f"got {runs}")
 print(f"     three runs: {', '.join(runs)}")
 check("and draws nothing from the area's roster",
-      lap.roster("thinkingtoo/klium") == ["Dmitri", "Leila", "Tomas"],
-      f"roster is {lap.roster('thinkingtoo/klium')}")
+      lap.roster("acme/bolt") == ["Dmitri", "Leila", "Tomas"],
+      f"roster is {lap.roster('acme/bolt')}")
 
 job = lap.start(lap.path("srv/james"), env=james, kind="bg", event="UserPromptSubmit")
 lap.fire(job, env=james)
@@ -331,8 +331,8 @@ lap.close()
 
 lap = Laptop()
 H = lap.home
-(H / "Projects/thinkingtoo/clients/klium").mkdir(parents=True)
-(H / "Projects/thinkingtoo/.claude/worktrees/bettina/clients/klium").mkdir(parents=True)
+(H / "Projects/acme/clients/bolt").mkdir(parents=True)
+(H / "Projects/acme/.claude/worktrees/bettina/clients/bolt").mkdir(parents=True)
 
 
 def scratchpad(cwd, sid):
@@ -341,24 +341,24 @@ def scratchpad(cwd, sid):
 
 
 store = {
-    str(H / "Projects/thinkingtoo"): {"name": "Dmitri", "last_used": 300},
-    str(H / "Projects/thinkingtoo-wt-chiara"): {"name": "Fatima", "last_used": 100},
-    str(H / "Projects/thinkingtoo-pablo"): {"name": "Amir", "last_used": 200},
-    str(H / "Projects/thinkingtoo/.claude/worktrees/bettina"): {"name": "Roxana", "last_used": 50},
-    str(H / "Projects/thinkingtoo-mira"): {"name": "Viktor", "last_used": 30},
-    str(H / "Projects/thinkingtoo-mira-libmcp"): {"name": "Mikkel", "last_used": 20},
-    str(H / "Projects/thinkingtoo-mira-memostage"): {"name": "Nabil", "last_used": 20},
-    str(H / "Projects/render-doc-wt-160"): {"name": "Nia", "last_used": 20},
-    str(H / "Projects/render-doc-wt-161"): {"name": "Selin", "last_used": 20},
-    str(H / "Projects/render-doc"): {"name": "Pablo", "last_used": 300},
-    str(H / "Projects/render-doc-wt"): {"name": "Mira", "last_used": 200},
-    str(H / "Projects/render-doc-wt/hilde"): {"name": "Sahar", "last_used": 250},
+    str(H / "Projects/acme"): {"name": "Dmitri", "last_used": 300},
+    str(H / "Projects/acme-wt-chiara"): {"name": "Fatima", "last_used": 100},
+    str(H / "Projects/acme-pablo"): {"name": "Amir", "last_used": 200},
+    str(H / "Projects/acme/.claude/worktrees/bettina"): {"name": "Roxana", "last_used": 50},
+    str(H / "Projects/acme-mira"): {"name": "Viktor", "last_used": 30},
+    str(H / "Projects/acme-mira-libmcp"): {"name": "Mikkel", "last_used": 20},
+    str(H / "Projects/acme-mira-memostage"): {"name": "Nabil", "last_used": 20},
+    str(H / "Projects/notes-tool-wt-160"): {"name": "Nia", "last_used": 20},
+    str(H / "Projects/notes-tool-wt-161"): {"name": "Selin", "last_used": 20},
+    str(H / "Projects/notes-tool"): {"name": "Pablo", "last_used": 300},
+    str(H / "Projects/notes-tool-wt"): {"name": "Mira", "last_used": 200},
+    str(H / "Projects/notes-tool-wt/hilde"): {"name": "Sahar", "last_used": 250},
     str(H / "Projects/solo"): {"name": "Oskar", "last_used": 300},
-    scratchpad(H / "Projects/thinkingtoo/clients/klium",
+    scratchpad(H / "Projects/acme/clients/bolt",
                "18ef1ff9-1761-49f3-89f0-188641ae4eb7"): {"name": "Leila", "last_used": 10},
-    scratchpad(H / "Projects/thinkingtoo/.claude/worktrees/bettina/clients/klium",
+    scratchpad(H / "Projects/acme/.claude/worktrees/bettina/clients/bolt",
                "2b1c0e8a-5d1e-4f0b-9a57-6c1d2e3f4a5b"): {"name": "Tomas", "last_used": 9},
-    scratchpad(H / "Projects/thinkingtoo",
+    scratchpad(H / "Projects/acme",
                "9f96cf96-9504-4303-83ed-3bec9ee4dab5"): {"name": "Elske", "last_used": 10},
     "/tmp": {"name": "Milos", "last_used": 10},
 }
@@ -374,29 +374,29 @@ except ValueError:
     proposal = {}
 got = proposal.get("areas") or {}
 check("the migration prints an areas.json proposal",
-      out.returncode == 0 and set(got) == {"thinkingtoo", "thinkingtoo/clients/klium",
-                                           "render-doc"},
+      out.returncode == 0 and set(got) == {"acme", "acme/clients/bolt",
+                                           "notes-tool"},
       f"exit {out.returncode}, areas {sorted(got)}, stderr {out.stderr[:200]}")
 check("a repo family covers its main checkout and every worktree beside it",
-      got.get("thinkingtoo", {}).get("paths") == ["~/Projects/thinkingtoo",
-                                                  "~/Projects/thinkingtoo-*"],
-      str(got.get("thinkingtoo")))
+      got.get("acme", {}).get("paths") == ["~/Projects/acme",
+                                                  "~/Projects/acme-*"],
+      str(got.get("acme")))
 check("its roster is the main checkout's name, then the most recent, three at most",
-      got.get("thinkingtoo", {}).get("roster") == ["Dmitri", "Amir", "Fatima"],
-      str(got.get("thinkingtoo")))
+      got.get("acme", {}).get("roster") == ["Dmitri", "Amir", "Fatima"],
+      str(got.get("acme")))
 check("a client folder seen in a scratchpad becomes an area of its own",
-      got.get("thinkingtoo/clients/klium") == {
-          "paths": ["~/Projects/thinkingtoo/clients/klium",
-                    "~/Projects/thinkingtoo-*/clients/klium",
-                    "~/Projects/thinkingtoo/.claude/worktrees/*/clients/klium",
-                    "~/Projects/thinkingtoo-wt/*/clients/klium"],
+      got.get("acme/clients/bolt") == {
+          "paths": ["~/Projects/acme/clients/bolt",
+                    "~/Projects/acme-*/clients/bolt",
+                    "~/Projects/acme/.claude/worktrees/*/clients/bolt",
+                    "~/Projects/acme-wt/*/clients/bolt"],
           "roster": ["Leila", "Tomas"]},
-      str(got.get("thinkingtoo/clients/klium")))
+      str(got.get("acme/clients/bolt")))
 check("a worktree of a worktree belongs to the main checkout's family",
-      "thinkingtoo-mira" not in got and "render-doc-wt" not in got, f"areas {sorted(got)}")
+      "acme-mira" not in got and "notes-tool-wt" not in got, f"areas {sorted(got)}")
 check("a family of nested worktrees is found too",
-      got.get("render-doc", {}).get("roster") == ["Pablo", "Sahar", "Mira"],
-      str(got.get("render-doc")))
+      got.get("notes-tool", {}).get("roster") == ["Pablo", "Sahar", "Mira"],
+      str(got.get("notes-tool")))
 check("the proposal says how many entries it read",
       "17 entries" in proposal.get("_proposal", ""), proposal.get("_proposal", ""))
 check("and projects.json is left as it was", store_file.read_bytes() == before)
@@ -408,7 +408,7 @@ lap.close()
 # Every free pool name sits on some area's roster: the area-A session takes a
 # suffix of an A name, never of a name area B holds.
 
-TWO = dict(KLIUM, **{"tiroir": {"paths": ["~/Projects/tiroir"], "roster": ["Ann", "Bob"]}})
+TWO = dict(BOLT, **{"beta": {"paths": ["~/Projects/beta"], "roster": ["Ann", "Bob"]}})
 lap = Laptop(TWO)
 (lap.cfg / "agent-names" / "names.txt").write_text("Dmitri\nLeila\nTomas\nAnn\nBob\n")
 for w in WORKTREES:                                 # Dmitri, Leila, Tomas: A is spent
@@ -419,15 +419,15 @@ for _ in range(12):                                 # a random draw: 12 misses (
     drawn.append(lap.name(sid))
     lap.stop(sid)
 check("a spent roster suffixes off its own names, not another area's",
-      all("-" in n and n.rsplit("-", 1)[0] in KLIUM["thinkingtoo/klium"]["roster"]
+      all("-" in n and n.rsplit("-", 1)[0] in BOLT["acme/bolt"]["roster"]
           for n in drawn), f"got {drawn}")
-check("and area B's roster is left as it was", lap.roster("tiroir") == ["Ann", "Bob"],
-      f"got {lap.roster('tiroir')}")
+check("and area B's roster is left as it was", lap.roster("beta") == ["Ann", "Bob"],
+      f"got {lap.roster('beta')}")
 lap.close()
 
 # An area with an empty roster, the pool spent: its suffix comes off a name no
 # area holds, here the one a plain project took.
-lap = Laptop(dict(KLIUM, **{"empty": {"paths": ["~/Projects/empty"], "roster": []}}))
+lap = Laptop(dict(BOLT, **{"empty": {"paths": ["~/Projects/empty"], "roster": []}}))
 (lap.cfg / "agent-names" / "names.txt").write_text("Dmitri\nLeila\nTomas\nAnn\n")
 plain = lap.start(lap.path("Projects/plain"))
 sid = lap.start(lap.path("Projects/empty"))
@@ -448,10 +448,10 @@ check("a suffix skips a name another area's roster holds",
 lap.close()
 
 # Every pool name on some area's roster: the empty area has nothing to hand out.
-lap = Laptop(dict(KLIUM, **{"empty": {"paths": ["~/Projects/empty"], "roster": []}}))
+lap = Laptop(dict(BOLT, **{"empty": {"paths": ["~/Projects/empty"], "roster": []}}))
 (lap.cfg / "agent-names" / "names.txt").write_text("Dmitri\nLeila\nTomas\n")
 sid = lap.start(lap.path("Projects/empty"))
-check("and with no such name it hands out none rather than borrow klium's",
+check("and with no such name it hands out none rather than borrow bolt's",
       lap.name(sid) == "some-derived-label", f"got {lap.name(sid)!r}")
 lap.close()
 
@@ -460,14 +460,14 @@ lap.close()
 # The picker grows areas.json and writes projects.json, sessions.json and
 # reservations.json. A dry run only says what it would do.
 
-lap = Laptop(KLIUM)
+lap = Laptop(BOLT)
 for w in WORKTREES:                                 # Dmitri, Leila, Tomas: the roster is spent
     lap.start(lap.path(w))
 waiting = [lap.start(lap.path(WORKTREES[0])), lap.start(lap.path(WORKTREES[1]))]
 # Two free roster names: a picker that forgets what it proposed gives both
 # sessions the first one, every time.
-WAITING = {"thinkingtoo/klium": dict(KLIUM["thinkingtoo/klium"],
-                                     roster=KLIUM["thinkingtoo/klium"]["roster"] + ["Ines", "Omar"])}
+WAITING = {"acme/bolt": dict(BOLT["acme/bolt"],
+                                     roster=BOLT["acme/bolt"]["roster"] + ["Ines", "Omar"])}
 lap.areas_file.write_text(json.dumps({"areas": WAITING}, indent=1))
 for f in ("projects.json", "sessions.json", "reservations.json"):
     (lap.cfg / "agent-names" / f).unlink(missing_ok=True)
@@ -490,7 +490,7 @@ check("and still says what it would do, a different name for each session",
 lap.close()
 
 # A dry run on a machine with no agent-names directory yet does not create it.
-lap = Laptop(KLIUM)
+lap = Laptop(BOLT)
 sid = lap.start(lap.path(WORKTREES[0]))
 lap.write(sid, "derived-again")
 for p in (lap.cfg / "agent-names").iterdir():
@@ -504,7 +504,7 @@ lap.close()
 
 
 # The preview is what the real run then does, even when an earlier rename in the
-# batch changes what a later one gets (Codex on #13): here klium's newcomer Ann
+# batch changes what a later one gets (Codex on #13): here bolt's newcomer Ann
 # joins its roster, so the empty area has nothing left to hand out.
 def adopt(lap, *flags):
     out = subprocess.run([sys.executable, str(ROOT / "scripts" / "adopt_all.py"), *flags],
@@ -513,7 +513,7 @@ def adopt(lap, *flags):
                   for ln in out.splitlines() if " -> " in ln)
 
 
-EMPTY = dict(KLIUM, empty={"paths": ["~/Projects/empty"], "roster": []})
+EMPTY = dict(BOLT, empty={"paths": ["~/Projects/empty"], "roster": []})
 lap = Laptop(EMPTY)
 (lap.cfg / "agent-names" / "names.txt").write_text("Dmitri\nLeila\nTomas\nAnn\n")
 for w in WORKTREES:
@@ -534,11 +534,11 @@ lap.close()
 # the state directory does not stop the preview.
 lap = Laptop()
 outside = lap.cfg / "elsewhere-areas.json"
-outside.write_text(json.dumps({"areas": KLIUM}, indent=1))
+outside.write_text(json.dumps({"areas": BOLT}, indent=1))
 for w in WORKTREES:
     lap.start(lap.path(w), env={"CAN_AREAS": str(outside)})
 sid = lap.start(lap.path(WORKTREES[0]), env={"CAN_AREAS": str(outside)})
-outside.write_text(json.dumps({"areas": KLIUM}, indent=1))     # spent again: a pick grows it
+outside.write_text(json.dumps({"areas": BOLT}, indent=1))     # spent again: a pick grows it
 for f in ("projects.json", "sessions.json", "reservations.json"):
     (lap.cfg / "agent-names" / f).unlink(missing_ok=True)
 lap.write(sid, "derived-late")
@@ -556,7 +556,7 @@ lap.close()
 # A suffixed name the picker handed out (Dmitri-2) is ours too, even once
 # sessions.json no longer remembers it (older than 30 days, or lost): adopt_all
 # must not rename a live session that holds one.
-lap = Laptop(KLIUM)
+lap = Laptop(BOLT)
 job = lap.start(lap.path(WORKTREES[0]), kind="bg")
 lap.write(job, "Dmitri-2", source=None, kind="bg")
 (lap.cfg / "agent-names" / "sessions.json").unlink(missing_ok=True)
@@ -574,13 +574,13 @@ lap.close()
 
 # --- "/" as an area path -------------------------------------------------------
 
-lap = Laptop(dict(KLIUM, everything={"paths": ["/"], "roster": ["Rhea"]}))
+lap = Laptop(dict(BOLT, everything={"paths": ["/"], "roster": ["Rhea"]}))
 anywhere = lap.start(lap.path("Projects/elsewhere"))
-klium = lap.start(lap.path(WORKTREES[0]))
+bolt = lap.start(lap.path(WORKTREES[0]))
 check("an area on / covers every path",
       lap.name(anywhere) == "Rhea", f"got {lap.name(anywhere)!r}")
 check("and any deeper area still beats it",
-      lap.name(klium) == "Dmitri", f"got {lap.name(klium)!r}")
+      lap.name(bolt) == "Dmitri", f"got {lap.name(bolt)!r}")
 lap.close()
 
 # --- no areas.json: nothing changes -----------------------------------------

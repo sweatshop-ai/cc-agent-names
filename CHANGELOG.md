@@ -76,7 +76,7 @@ The plugin moves to the sweatshop-ai org, and a session stops being renamed
 mid-conversation.
 
 - **The plugin lives at `sweatshop-ai/cc-agent-names` now.** The repo moved out
-  of the `thinkingtoo` org, so the marketplace is named `sweatshop-ai` and the
+  of its earlier org, so the marketplace is named `sweatshop-ai` and the
   install line is `/plugin install agent-names@sweatshop-ai`. GitHub redirects
   the old URL, so existing clones and `git pull` keep working untouched. Anyone
   who added the marketplace under the old name has to add it again -- a
