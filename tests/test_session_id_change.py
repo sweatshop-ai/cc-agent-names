@@ -305,9 +305,12 @@ life.fire("s-old", "SessionStart")
 life.agent_name("set", "s-old", "reviewer-1")
 life.fire("s-old", "UserPromptSubmit")
 rec = json.loads(life.path("w").read_text())
-rec.update(sessionId="s-new", name="derived-label", nameSource="derived",
-           procStart=str(int(rec["procStart"]) + 1))           # same pid, another process
+rec.update(sessionId="s-new", name="derived-label", nameSource="derived")
 life.path("w").write_text(json.dumps(rec))
+# The entry names an earlier process with this pid: same pid, another start time.
+sess = json.loads((life.cfg / "agent-names" / "sessions.json").read_text())
+sess["s-old"]["procStart"] = str(int(rec["procStart"]) - 1)
+(life.cfg / "agent-names" / "sessions.json").write_text(json.dumps(sess))
 life.fire("s-new", "SessionStart", "startup")
 check("the same pid with another start time does not inherit the name",
       life.name("w") not in ("reviewer-1", "derived-label"), repr(life.name("w")))

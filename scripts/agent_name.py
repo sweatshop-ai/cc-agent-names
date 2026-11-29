@@ -150,6 +150,20 @@ def mark_told(session_id, name, cfg=None):
     _locked(cfg, mark)
 
 
+def ran_as(rec, cfg=None):
+    """True when some entry in sessions.json already belongs to the process in `rec`.
+
+    Read before `carry` restamps: a /clear gives the same process a new id, so
+    the name it holds is still its own; a resume is a new process, and the name
+    its id was given by an earlier run is not.
+    """
+    pid, start = rec.get("pid"), str(rec.get("procStart") or "")
+    if not pid or not start:
+        return False
+    return any(isinstance(e, dict) and e.get("pid") == pid and str(e.get("procStart") or "") == start
+               for e in _load(state_dir(cfg) / "sessions.json").values())
+
+
 def carry(session_id, rec, cfg=None):
     """Keep a session's name across a change of session id.
 

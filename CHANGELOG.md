@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **A running session keeps its name when the blocklist changes (#14)**: a job
+  Claude Code relabels after its name was blocked gets that name back instead of
+  a new one; blocking an off-roster name set with `agent-name set` no longer
+  renames the running session; a resumed session's leftover peer file is never
+  written to or announced to, the hook waits for the live one.
 - **A session keeps its name across `/clear`** (#5): `/clear` gives the running process a new
   session id and Claude Code puts an assigned name back to a derived label. The hook now carries
   the name over when the same process (pid and start time) turns up under a new id.

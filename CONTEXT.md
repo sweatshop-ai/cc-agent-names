@@ -35,7 +35,11 @@ that name on every run, with no roster draw.
 
 **Blocklist** — `agent-names/blocklist.txt`, names never to hand out. Subtracted
 from the active roster; `Anna` blocks `Anna-2`. It outranks a remembered or
-assigned name at the next pick, and never renames a running session.
+assigned name at the next pick. **A running session is left alone:** one whose
+live peer record holds a name keeps it when that name is blocked later, however
+it got it (picked, assigned, set with `agent-name set`). A job Claude Code
+relabels gets its own name back. A resumed session is named only in its live
+peer file, never in a leftover one. A new session never gets a blocked name.
 
 **Naming policy** — everything that decides which names may exist: the roster,
 the area rosters, the blocklist, the residents, and what counts as a valid
