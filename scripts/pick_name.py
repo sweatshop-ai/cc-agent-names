@@ -268,7 +268,7 @@ def main():
             # What an earlier id of this process reserved is this session's too.
             mine_sids |= {s for s, e in sessions.items() if isinstance(e, dict)
                           and e.get("pid") == int(pid) and e.get("procStart") == start}
-            if agent_name.claim(sessions, sid, int(pid), start):
+            if agent_name.claim(sessions, sid, int(pid), start, cfg):
                 save_map(sessions_file, sessions)
 
         # A session's own reservation must not count against it. The statusline
@@ -338,6 +338,9 @@ def main():
             for k in ("pid", "procStart"):
                 if k in entry:
                     sessions[sid][k] = entry[k]            # which process it is
+            if "pid" not in entry and pid.isdigit() and start:
+                # A first adoption: no entry existed for claim to stamp.
+                agent_name.claim(sessions, sid, int(pid), start, cfg)
             if entry.get("told"):
                 sessions[sid]["told"] = entry["told"]   # what the hook last said
             if chosen == mine and entry.get("assigned"):

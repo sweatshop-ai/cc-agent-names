@@ -215,6 +215,53 @@ check("a re-pick for the same id does not lose the process identity",
       life.name("w") == "reviewer-1", repr(life.name("w")))
 life.close()
 
+# agent-name set on the new id before the hook: the new assignment is the one kept.
+life = Life()
+life.start("w", "s-1")
+life.fire("s-1", "SessionStart")
+life.agent_name("set", "s-1", "reviewer-1")
+life.fire("s-1", "UserPromptSubmit")
+life.clear("w", "s-2")
+life.agent_name("set", "s-2", "reviewer-2")
+life.fire("s-2", "SessionStart", "clear")
+check("a set on the new id before the hook beats the carried name",
+      life.name("w") == "reviewer-2", repr(life.name("w")))
+life.close()
+
+# A first adoption by the picker stamps the process, so a clear right after carries it.
+life = Life()
+life.start("w", "s-1")
+rec = json.loads(life.path("w").read_text())
+first = subprocess.run([sys.executable, str(ROOT / "scripts" / "pick_name.py")], capture_output=True,
+                       text=True, env=dict(life.env, CAN_SESSION="s-1", CAN_CWD=life.cwd,
+                                           CAN_PID=str(rec["pid"]), CAN_PROCSTART=rec["procStart"])).stdout.strip()
+rec["name"] = first
+rec.pop("nameSource", None)
+life.path("w").write_text(json.dumps(rec))
+life.clear("w", "s-2")
+life.fire("s-2", "SessionStart", "clear")
+check("a name the picker gave before any hook ran goes through /clear",
+      life.name("w") == first, f"first {first!r}, now {life.name('w')!r}")
+life.close()
+
+# A late pick for the old id does not take the process back from the new one.
+life = Life()
+life.start("w", "s-1")
+life.fire("s-1", "SessionStart")
+life.agent_name("set", "s-1", "reviewer-1")
+life.fire("s-1", "UserPromptSubmit")
+life.clear("w", "s-2")
+life.fire("s-2", "SessionStart", "clear")
+rec = json.loads(life.path("w").read_text())
+subprocess.run([sys.executable, str(ROOT / "scripts" / "pick_name.py")], capture_output=True,
+               env=dict(life.env, CAN_SESSION="s-1", CAN_CWD=life.cwd,
+                        CAN_PID=str(rec["pid"]), CAN_PROCSTART=rec["procStart"]))
+life.clear("w", "s-3")
+life.fire("s-3", "SessionStart", "clear")
+check("a late pick for the old id does not take the process back",
+      life.name("w") == "reviewer-1", repr(life.name("w")))
+life.close()
+
 # Renamed between clears, and forgotten after one.
 life = Life()
 life.start("w", "s-1")
