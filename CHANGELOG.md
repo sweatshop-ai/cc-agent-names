@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Shorter texts for agents**: the context a session receives at start is 50
+  tokens instead of 75 (187 characters instead of 314, `cl100k_base`), with the
+  same name, address and reply rule. The `agent-names` skill is rewritten against
+  the code as it is now: one section less on what earns a name, the project and
+  roster details left to the README, the role label explained. The repo gains
+  `AGENTS.md` and `CLAUDE.md` (tests, release, public repo) and a `CONTEXT.md`
+  entry for the role label.
 - **Names are validated before a model can see them**: a name is a letter
   followed by letters, digits, `_` or `-`, at most 32 characters (Unicode names
   such as `Zoë` pass). A roster or area line that is invalid or longer than 28
