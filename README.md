@@ -403,6 +403,12 @@ python3 scripts/adopt_all.py             # do it
 python3 scripts/adopt_all.py --plan ID   # do exactly what the preview showed, or refuse
 ```
 
+`--plan` rehearses first and exits 3 with nothing renamed if sessions started,
+exited or took names since the preview; exit 3 after a run means they changed
+during it. A plain run, as `install.sh` does, acts on the state it finds. Every
+pick is seeded with its session id through `CAN_SEED` (also usable on
+`pick_name.py` by hand: the same seed and state give the same name).
+
 Names you set yourself with `/rename` report `nameSource: "user"` and are never
 touched.
 

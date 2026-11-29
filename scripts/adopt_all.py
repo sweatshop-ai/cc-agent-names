@@ -43,7 +43,12 @@ NAMED_KINDS = ("interactive", "bg")
 
 cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
 dry_run = "--dry-run" in sys.argv
-plan_id = (sys.argv[sys.argv.index("--plan") + 1:] or [""])[0] if "--plan" in sys.argv else None
+plan_id = None
+if "--plan" in sys.argv:
+    _rest = sys.argv[sys.argv.index("--plan") + 1:]
+    if dry_run or not _rest or _rest[0].startswith("-"):
+        sys.exit("usage: adopt_all.py [--dry-run | --plan ID]")
+    plan_id = _rest[0]
 
 
 def pick(cwd, session_id=""):
@@ -168,7 +173,7 @@ def main():
             planned = adopt(dry=True, quiet=True)
         if fingerprint(planned) != plan_id:
             print(f"adopt_all: the sessions changed since the dry run (plan {plan_id}, "
-                  f"now {fingerprint(planned)}); nothing was renamed. Run --dry-run again.",
+                  f"now {fingerprint(planned)}); nothing was renamed. Run the dry run again.",
                   file=sys.stderr)
             return 3
     renames = adopt()

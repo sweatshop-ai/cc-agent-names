@@ -84,6 +84,10 @@ class Laptop:
         return subprocess.run([sys.executable, str(ADOPT), *flags], env=self.env(extra),
                               capture_output=True, text=True, timeout=60)
 
+    def stop(self, sid):
+        self.peer(sid).unlink()
+        self.real.pop(sid).kill()
+
     def close(self):
         for proc in self.real.values():
             proc.kill()
@@ -164,7 +168,6 @@ check("and renamed nothing",
 check("and says why",
       "dry run" in refused.stderr, f"stderr {refused.stderr!r}")
 
-lap.stop = lambda sid: (lap.peer(sid).unlink(), lap.real.pop(sid).kill())
 lap.stop(newcomer)                                  # back to the state the preview saw
 again = lap.adopt("--plan", token or "none")
 check("the real run goes ahead on the state the preview showed, and does what it showed",
@@ -172,6 +175,13 @@ check("the real run goes ahead on the state the preview showed, and does what it
       and all(lap.name(s) != "some-derived-label" for s in mine),
       f"rc {again.returncode}, {again.stdout!r} {again.stderr!r}, preview {preview.stdout!r}")
 lap.close()
+
+bad = lap_bad = Laptop()
+for flags in (["--plan"], ["--plan", "--dry-run"], ["--dry-run", "--plan", "abc"]):
+    r = bad.adopt(*flags)
+    check(f"{' '.join(flags)} is a usage error that renames nothing",
+          r.returncode != 0 and "usage" in r.stderr, f"rc {r.returncode}, {r.stderr!r}")
+bad.close()
 
 # --- the dry run writes nothing it can reach through a symlink ------------------
 
