@@ -178,7 +178,8 @@ lap.close()
 
 bad = lap_bad = Laptop()
 for flags in (["--plan"], ["--plan", "--dry-run"], ["--dry-run", "--plan", "abc"],
-              ["--plan=abc"], ["--dry-run", "--oops"]):
+              ["--plan=abc"], ["--dry-run", "--oops"], ["--plan", "abc", "--plan"],
+              ["--plan", "abc", "abc"]):
     r = bad.adopt(*flags)
     check(f"{' '.join(flags)} is a usage error that renames nothing",
           r.returncode != 0 and "usage" in r.stderr, f"rc {r.returncode}, {r.stderr!r}")
@@ -252,6 +253,10 @@ def pick(cwd, session_id=""):
     rec = json.loads(peer.read_text())
     if {mode!r} == "rename":
         rec.update(name="Custom", nameSource="user")
+    elif {mode!r} == "same":
+        return rec["name"]
+    elif {mode!r} == "swap":
+        rec["sessionId"] = "another-session"
     elif {mode!r} == "relabel":
         rec["name"] = "relabelled-by-claude"
     else:
@@ -285,6 +290,13 @@ check("another field written between read and write is kept when the name is wri
 rec, run = interleaved("relabel")
 check("a label Claude Code rewrites after the scan is not overwritten with a name the plan did not cover",
       rec.get("name") == "relabelled-by-claude", f"rec {rec}, {run.stderr[-300:]!r}")
+rec, run = interleaved("same")
+check("a pick that lands on the session's current label still adopts it",
+      "nameSource" not in rec, f"rec {rec}, {run.stderr[-300:]!r}")
+rec, run = interleaved("swap")
+check("another session's peer file under the same path is left alone",
+      rec.get("name") == "some-derived-label" and rec.get("sessionId") == "another-session",
+      f"rec {rec}, {run.stderr[-300:]!r}")
 
 
 print()

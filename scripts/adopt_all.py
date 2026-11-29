@@ -45,13 +45,9 @@ cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
 dry_run = "--dry-run" in sys.argv
 plan_id = None
 _args = sys.argv[1:]
-while _args and _args[0] != "--plan":
-    _args.pop(0)
-if _args:
-    plan_id = _args[1] if len(_args) > 1 else ""
-_known = {"--dry-run", "--plan", plan_id}
-if (plan_id is not None and (dry_run or not plan_id or plan_id.startswith("-"))) \
-        or any(a not in _known for a in sys.argv[1:]):
+if _args[:1] == ["--plan"] and len(_args) == 2 and not _args[1].startswith("-"):
+    plan_id = _args[1]
+elif _args not in ([], ["--dry-run"]):
     sys.exit("usage: adopt_all.py [--dry-run | --plan ID]")
 
 
@@ -131,13 +127,10 @@ def copy_state(src, dst):
     for entry in sorted(src.iterdir()):
         if entry.name in ("vendor", "cache") or entry.name.endswith(".lock"):
             continue
-        try:
-            if entry.is_dir():
-                copy_state(entry, dst / entry.name)
-            elif entry.is_file():
-                shutil.copyfile(entry, dst / entry.name)
-        except OSError:
-            continue
+        if entry.is_dir():
+            copy_state(entry, dst / entry.name)
+        elif entry.is_file():
+            shutil.copyfile(entry, dst / entry.name)   # a failed copy stops the run
 
 
 def sandbox(tmp):
@@ -242,10 +235,12 @@ def adopt(dry=False, quiet=False):
                 fresh = json.load(fh)
             if fresh.get("nameSource") == "user":
                 continue
-            if is_ours(fresh, pool):
+            # Not the session or the label we planned for: a relabel, or another
+            # session's peer file under the same path. (The picker has by now
+            # recorded `new` for this session, so ownership is not asked again.)
+            if (fresh.get("name") != rec.get("name")
+                    or fresh.get("sessionId") != rec.get("sessionId")):
                 continue
-            if fresh.get("name") != rec.get("name"):
-                continue                # relabelled since we looked: not what we planned
             fresh["name"] = new
             fresh.pop("nameSource", None)
             tmp = path.with_suffix(".json.agent-names-tmp")
