@@ -110,7 +110,7 @@ def write_name(path, name, policy, fixed="", assigned=None, running=False):
 
 def context(name, warnings=()):
     text = (
-        f"Your name in this session is {name}: peers see you as \"{name}\" in "
+        f"Your name in this session is {name}. Peers see you as \"{name}\" in "
         f"ListAgents and reach you with SendMessage {{to: \"{name}\"}}. Open each "
         f"reply to a peer with it. It is an address, not an identity."
     )

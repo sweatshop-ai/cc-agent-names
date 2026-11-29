@@ -114,8 +114,8 @@ neither is a name given from outside with `agent-name set`.
 
 ## Where names come from
 
-Names stay with a project, a work area or a resident (`CAN_NAME`), in
-`~/.claude/agent-names/` (`names.txt`, `areas.json`, `blocklist.txt`). For how
-they are handed out, how to change the roster, and what a blocked or invalid
-name does, read the README sections "Names stay with a project", "Names per work
-area" and "Customising".
+A name stays with a project or a work area, or is fixed by `CAN_NAME` in a
+resident's environment. The files are in `~/.claude/agent-names/` (`names.txt`,
+`areas.json`, `blocklist.txt`). For how names are handed out, how to change the
+roster, and what a blocked or invalid name does, read the README sections "Names
+stay with a project", "Names per work area" and "Customising".
