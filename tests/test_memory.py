@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""memory: the three state files and the one lock, behind one interface.
+
+Run: python3 tests/test_memory.py
+"""
+import fcntl
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import memory  # noqa: E402
+
+failures = []
+
+
+def check(label, condition, detail=""):
+    print(f"{'ok  ' if condition else 'FAIL'} {label}{'' if condition else '  -- ' + detail}")
+    if not condition:
+        failures.append(label)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    cfg = Path(tmp)
+    with memory.locked(cfg) as m:
+        m.sessions["s-1"] = {"name": "Anna", "last_used": int(time.time()), "assigned": True}
+        m.projects["/p"] = {"name": "Anna", "last_used": 1}
+        m.held["Bea"] = {"at": time.time(), "sid": "s-2"}
+        m.save_sessions()
+        m.save_projects()
+        m.save_held()
+    check("what was saved under the lock is read back by the single reads",
+          memory.assigned("s-1", cfg) == "Anna" and memory.remembered("s-1", cfg) == "Anna"
+          and memory.told("s-1", cfg) is None)
+    with memory.locked(cfg) as m:
+        check("a second locked() sees the three maps",
+              "s-1" in m.sessions and "/p" in m.projects and "Bea" in m.held)
+    memory.mark_told("s-1", "Anna", cfg)
+    check("mark_told is remembered", memory.told("s-1", cfg) == "Anna")
+    memory.release("Bea", cfg)
+    with memory.locked(cfg) as m:
+        check("release drops a reservation", "Bea" not in m.held)
+    memory.forget("s-1", cfg)
+    check("forget drops what a session was called", memory.remembered("s-1", cfg) is None)
+
+    old = time.time() - memory.RESERVE_TTL - 1
+    with memory.locked(cfg) as m:
+        m.held = {"Old": {"at": old, "sid": ""}, "New": {"at": time.time(), "sid": ""}, "Bare": old}
+        m.sessions = {"gone": {"name": "X", "last_used": 1}, "kept": {"name": "Y", "last_used": int(time.time())},
+                      "junk": "not a dict"}
+        m.expire(time.time())
+        check("expire drops stale reservations (old format too) and sessions not seen in a month",
+              set(m.held) == {"New"} and set(m.sessions) == {"kept"}, repr((m.held, m.sessions)))
+
+    check("a bare timestamp is a reservation that belongs to nobody",
+          memory.reservation(5) == (5, "") and memory.reservation({"at": 7, "sid": "x"}) == (7, "x")
+          and memory.reservation("junk") == (0, ""))
+
+    sessions = {"old": {"name": "Anna", "pid": 4242, "procStart": "9", "last_used": 1}}
+    changed = memory.claim(sessions, "new", 4242, "9", cfg)
+    check("claim hands the process's entry to its newest id and takes the stamp off the old one",
+          changed and sessions["new"]["name"] == "Anna" and sessions["new"]["from"] == "old"
+          and "pid" not in sessions["old"], repr(sessions))
+    check("ran_as is false for a record whose process has no entry",
+          not memory.ran_as({"pid": 1, "procStart": "1"}, cfg) and not memory.ran_as({}, cfg))
+
+    state = memory.state_dir(cfg)
+    holder = open(state / "pick.lock", "a+")
+    fcntl.flock(holder, fcntl.LOCK_EX)
+    started = time.monotonic()
+    try:
+        with memory.locked(cfg, timeout=0.3):
+            raised = False
+    except memory.Busy:
+        raised = True
+    waited = time.monotonic() - started
+    check("a lock that is not free in time raises Busy, after about the timeout",
+          raised and 0.25 <= waited < 2, repr((raised, waited)))
+    fcntl.flock(holder, fcntl.LOCK_UN)
+    holder.close()
+    with memory.locked(cfg, timeout=0.3):
+        pass
+    check("and a free lock is taken at once", True)
+
+print()
+if failures:
+    print(f"{len(failures)} failing: " + ", ".join(failures))
+    raise SystemExit(1)
+print("all passing")

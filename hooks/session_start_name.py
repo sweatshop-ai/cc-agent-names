@@ -29,7 +29,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-import agent_name  # noqa: E402
+import memory  # noqa: E402
 import blocklist  # noqa: E402
 import naming  # noqa: E402
 import registry  # noqa: E402
@@ -159,14 +159,14 @@ def main():
 
     # Whether this very process was already given a name, before carry restamps
     # the entries: /clear changes the id, not the process; a resume is a new one.
-    same_process = agent_name.ran_as(rec, CFG)
+    same_process = memory.ran_as(rec, CFG)
     # A new id on a process we have seen is /clear: the name goes with it.
-    agent_name.carry(session_id, rec, CFG)
+    memory.carry(session_id, rec, CFG)
 
     policy = naming.Policy.load(CFG)
     # CAN_NAME in the session's environment fixes its name, like an assigned one.
     fixed = (os.environ.get("CAN_NAME") or "").strip()
-    assigned = agent_name.assigned(session_id, CFG)
+    assigned = memory.assigned(session_id, CFG)
     # A blocked CAN_NAME is refused, as the picker refuses it. A blocked assigned
     # name is dropped: the picker names the session otherwise.
     blocked = blocklist.load(CFG)
@@ -186,13 +186,13 @@ def main():
         # has not heard yet: the boss names a worker seconds after SessionStart,
         # and a session never told answers peers under a name nobody uses.
         existing = rec.get("name") or ""
-        new_to_it = existing == assigned and agent_name.told(session_id, CFG) != existing
+        new_to_it = existing == assigned and memory.told(session_id, CFG) != existing
         if blocklist.is_blocked(existing, blocked):
             return                # it keeps the name, but is never told it
         if existing and (event == "SessionStart" or new_to_it):
             emit(existing, event)
             if existing == assigned:
-                agent_name.mark_told(session_id, existing, CFG)
+                memory.mark_told(session_id, existing, CFG)
         return
 
     # A process that already holds this id's name keeps it even if blocked since,
@@ -207,12 +207,12 @@ def main():
         # keeps a short-lived session from locking its project out of its own
         # name on the next launch.
         release(name)
-        agent_name.carry(session_id, rec, CFG)   # the pick just rewrote the entry
+        memory.carry(session_id, rec, CFG)   # the pick just rewrote the entry
         if blocklist.is_blocked(name, blocked):
             return            # kept, not announced
         emit(name, event)
         if name == assigned:
-            agent_name.mark_told(session_id, name, CFG)
+            memory.mark_told(session_id, name, CFG)
 
 
 if __name__ == "__main__":

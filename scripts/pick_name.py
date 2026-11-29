@@ -30,8 +30,6 @@ A path covered by a work area (`areas.json`, see areas.py) is named from the
 area's roster instead, and never touches projects.json. `CAN_NAME` in the
 environment overrides everything but the person's own /rename.
 """
-import fcntl
-import json
 import os
 import random
 import subprocess
@@ -40,23 +38,12 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import agent_name  # noqa: E402
 import areas  # noqa: E402
 import registry  # noqa: E402
 import blocklist  # noqa: E402
+import memory  # noqa: E402
 import naming  # noqa: E402
 from naming import base_name  # noqa: E402
-
-# A reservation only has to cover the gap between choosing a name and Claude
-# writing its peer file -- a second or two. After that the peer file itself says
-# the name is taken, so the reservation is redundant. Holding one for longer just
-# means a session that exits soon after starting keeps its project's name locked
-# out of the next launch.
-RESERVE_TTL = 30
-
-# A session id never comes back once its session is gone for good, so the memory
-# of what it was called is only useful while a resume is still plausible.
-SESSION_TTL = 30 * 24 * 3600
 
 cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
 state = cfg / "agent-names"
@@ -64,19 +51,6 @@ state = cfg / "agent-names"
 # caller that asks twice about the same state (adopt_all's preview, then its run)
 # gets the same answer. Unset, each pick is a fresh roll, as it always was.
 rng = random.Random(os.environ["CAN_SEED"]) if os.environ.get("CAN_SEED") else random
-
-
-def reservation(entry):
-    """A held name's (timestamp, session id), old format or new.
-
-    Reservations used to be a bare timestamp. One written by an older version is
-    still honoured -- it just belongs to nobody, so it holds against everyone.
-    """
-    if isinstance(entry, dict):
-        return entry.get("at") or 0, entry.get("sid") or ""
-    if isinstance(entry, (int, float)):
-        return entry, ""
-    return 0, ""
 
 
 def live_names(mine=""):
@@ -113,54 +87,6 @@ def project_key(cwd):
     return os.path.realpath(cwd)
 
 
-def load_map(path):
-    try:
-        with path.open(encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def save_map(path, data):
-    tmp = path.with_suffix(".tmp")
-    try:
-        with tmp.open("w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=1, sort_keys=True)
-        os.replace(tmp, path)
-    except OSError:
-        pass
-
-
-def release(name):
-    """Drop a reservation, because the name is now in the peer file.
-
-    The caller that writes the peer file itself -- the SessionStart hook -- can
-    say so the moment it lands, microseconds after choosing. Then no reservation
-    outlives its purpose, and a session that exits seconds later never keeps its
-    project locked out of its own name. The shell wrapper cannot do this: it
-    chooses before Claude exists, so it has to fall back on RESERVE_TTL.
-    """
-    reservations = state / "reservations.json"
-    try:
-        with open(state / "pick.lock", "a+") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                with reservations.open(encoding="utf-8") as fh:
-                    held = json.load(fh)
-            except (OSError, ValueError):
-                return
-            if not isinstance(held, dict) or name not in held:
-                return
-            held.pop(name, None)
-            tmp = reservations.with_suffix(".tmp")
-            with tmp.open("w", encoding="utf-8") as fh:
-                json.dump(held, fh)
-            os.replace(tmp, reservations)
-    except OSError:
-        pass
-
-
 def suffixed(pool, taken, blocked=frozenset()):
     """More sessions than names: suffix rather than collide."""
     base = rng.choice(pool)
@@ -192,27 +118,15 @@ def area_pick(area, taken, pool, in_areas, spoken_for, blocked=frozenset()):
 
 def main():
     if len(sys.argv) > 2 and sys.argv[1] == "--release":
-        release(sys.argv[2])
+        memory.release(sys.argv[2], cfg)
         return
 
-    state.mkdir(parents=True, exist_ok=True)
-    reservations = state / "reservations.json"
-
-    with open(state / "pick.lock", "a+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-
+    with memory.locked(cfg) as m:
         now = time.time()
-        try:
-            with reservations.open(encoding="utf-8") as fh:
-                held = json.load(fh)
-        except (OSError, ValueError):
-            held = {}
-        if not isinstance(held, dict):
-            held = {}
-        # Drop reservations whose session has had ample time to register: if the
-        # name were still in use, a live peer file would say so.
-        held = {n: e for n, e in held.items()
-                if now - reservation(e)[0] < RESERVE_TTL}
+        # Reservations whose session has had ample time to register are dropped,
+        # and so are sessions not seen in a month.
+        m.expire(now)
+        held = m.held
 
         cwd = os.environ.get("CAN_CWD") or os.getcwd()
         areas_file = areas.path_of(state)
@@ -229,17 +143,13 @@ def main():
         if fixed and not policy.allowed(fixed):
             return                           # a resident's blocked or invalid name is refused
 
-        projects_file = state / "projects.json"
-        projects = load_map(projects_file)
+        projects = m.projects
         key = project_key(cwd)
 
         # What each session has been called. Pruned by age: a session id that
         # has not been seen in a month is not coming back.
         sid = os.environ.get("CAN_SESSION") or ""
-        sessions_file = state / "sessions.json"
-        sessions = {s: v for s, v in load_map(sessions_file).items()
-                    if isinstance(v, dict)
-                    and now - (v.get("last_used") or 0) < SESSION_TTL}
+        sessions = m.sessions
 
         # The same process under an earlier id is this session: /clear gives a
         # new id, not a new conversation. The callers say which process it is.
@@ -250,14 +160,14 @@ def main():
             # What an earlier id of this process reserved is this session's too.
             mine_sids |= {s for s, e in sessions.items() if isinstance(e, dict)
                           and e.get("pid") == int(pid) and e.get("procStart") == start}
-            if agent_name.claim(sessions, sid, int(pid), start, cfg):
-                save_map(sessions_file, sessions)
+            if m.claim(sid, int(pid), start):
+                m.save_sessions()
 
         # A session's own reservation must not count against it. The statusline
         # can adopt the same session twice inside the window, and the second pass
         # would otherwise find the name it just chose already spoken for.
         taken = live_names(sid) | {n for n, e in held.items()
-                                   if not sid or reservation(e)[1] not in mine_sids}
+                                   if not sid or memory.reservation(e)[1] not in mine_sids}
         free = [n for n in pool if n not in taken]
 
         remembered = (projects.get(key) or {}).get("name")
@@ -324,7 +234,7 @@ def main():
             if not remembered:
                 # First session in this project: this becomes its name.
                 projects[key] = {"name": chosen, "last_used": int(now)}
-                save_map(projects_file, projects)
+                m.save_projects()
         elif pool:
             chosen = suffixed(pool, taken, blocked)
         else:
@@ -335,7 +245,7 @@ def main():
 
         if per_project and remembered == chosen:
             projects[key]["last_used"] = int(now)
-            save_map(projects_file, projects)
+            m.save_projects()
 
         if sid:
             sessions[sid] = {"name": chosen, "last_used": int(now)}
@@ -344,18 +254,15 @@ def main():
                     sessions[sid][k] = entry[k]            # which process it is
             if "pid" not in entry and pid.isdigit() and start:
                 # A first adoption: no entry existed for claim to stamp.
-                agent_name.claim(sessions, sid, int(pid), start, cfg)
+                m.claim(sid, int(pid), start)
             if entry.get("told"):
                 sessions[sid]["told"] = entry["told"]   # what the hook last said
             if chosen == mine and entry.get("assigned"):
                 sessions[sid]["assigned"] = True
-            save_map(sessions_file, sessions)
+            m.save_sessions()
 
         held[chosen] = {"at": now, "sid": sid}
-        tmp = reservations.with_suffix(".tmp")
-        with tmp.open("w", encoding="utf-8") as fh:
-            json.dump(held, fh)
-        os.replace(tmp, reservations)
+        m.save_held()
 
     print(chosen)
 

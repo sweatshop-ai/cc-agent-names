@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import agent_name  # noqa: E402
+import memory  # noqa: E402
 import naming  # noqa: E402
 import registry  # noqa: E402
 
@@ -170,7 +170,7 @@ def adopt(path, rec):
     /rename reports `nameSource: "user"` and is never touched.
     """
     policy = naming.Policy.load(config_dir())
-    running = agent_name.ran_as(rec)
+    running = memory.ran_as(rec)
     if not naming.needs_name(rec, policy, running=running):
         return ""
     # The session's own directory and id, not this process's: the statusline

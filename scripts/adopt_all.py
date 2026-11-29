@@ -34,7 +34,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import agent_name  # noqa: E402
+import memory  # noqa: E402
 import naming  # noqa: E402
 import registry  # noqa: E402
 
@@ -78,16 +78,6 @@ def pick(cwd, session_id="", rec=None, running=False):
     return out.stdout.strip()
 
 
-def remembered(session_id):
-    """The name the picker last gave this session, or None (sessions.json)."""
-    try:
-        with (cfg / "agent-names" / "sessions.json").open(encoding="utf-8") as fh:
-            entry = json.load(fh).get(session_id)
-    except (OSError, ValueError, AttributeError):
-        return None
-    return entry.get("name") if isinstance(entry, dict) else None
-
-
 def settled(rec, policy, running):
     """Whether this session keeps the name it carries.
 
@@ -97,7 +87,7 @@ def settled(rec, policy, running):
     Otherwise `naming.needs_name` decides, as for the hook and the status line.
     """
     name = rec.get("name")
-    if name and remembered(rec.get("sessionId")) == name:
+    if name and memory.remembered(rec.get("sessionId"), cfg) == name:
         return True
     return not naming.needs_name(rec, policy, running=running)
 
@@ -210,7 +200,7 @@ def adopt(dry=False, quiet=False):
         if rec.get("kind") not in NAMED_KINDS:
             continue
         # Read before the pick restamps the entry: /clear is the same process.
-        running = agent_name.ran_as(rec, cfg)
+        running = memory.ran_as(rec, cfg)
         if settled(rec, policy, running):
             skipped += 1
             continue
