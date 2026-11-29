@@ -40,3 +40,16 @@ live peer record holds a name keeps it when that name is blocked later, however
 it got it (picked, assigned, set with `agent-name set`). A job Claude Code
 relabels gets its own name back. A resumed session is named only in its live
 peer file, never in a leftover one. A new session never gets a blocked name.
+
+**Naming policy** — everything that decides which names may exist: the roster,
+the area rosters, the blocklist, the residents, and what counts as a valid
+name. It is read as one snapshot, so every caller applies the same rules.
+
+**Valid name** — a name that may reach a model's context: it starts with a
+letter, continues with letters, digits, `_` or `-`, and is at most 32
+characters. A name that is not valid is never handed out, and `agent-name set`
+refuses it.
+
+**Pick** — the choice of a name for a session that needs one, and the warnings
+that came with it. A session that already holds a name of the plugin's is not
+picked for.
