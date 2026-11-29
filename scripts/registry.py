@@ -97,15 +97,7 @@ def by_pid(pid, cfg=None):
         pid = int(pid)
     except (TypeError, ValueError):
         return None
-    sessions = config_dir(cfg) / "sessions"
-    rec = _read(sessions / f"{pid}.json")
-    if rec is None:
-        # A Codex session's record is codex-<pid>-<session id>.json.
-        for path in sorted(sessions.glob(f"codex-{pid}-*.json")):
-            rec = _read(path)
-            if rec is not None:
-                break
-    return rec
+    return _read(config_dir(cfg) / "sessions" / f"{pid}.json")
 
 
 def by_sid(session_id, cfg=None, proc="/proc"):

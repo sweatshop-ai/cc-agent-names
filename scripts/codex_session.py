@@ -30,7 +30,7 @@ def codex_pid():
             comm = (Path(PROC) / str(pid) / "comm").read_text().strip()
         except OSError:
             break
-        if comm == "codex":
+        if comm.startswith("codex"):     # also the release binaries, codex-x86_64-...
             return pid
         pid = int(fields[1])
     raise RuntimeError("No Codex ancestor for the naming hook")

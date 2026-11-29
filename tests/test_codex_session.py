@@ -178,14 +178,9 @@ class CodexSession(unittest.TestCase):
         proc = self._fake_proc([40, 1], ["bash", "codex"])
         self.assertEqual(self._walk(proc, 40), "1")
 
-    def test_a_codex_record_is_found_by_its_pid(self):
-        self.hook("SessionStart")
-        code = ("import sys; sys.path.insert(0, %r); import registry\n"
-                "r = registry.by_pid(%d); print(r and r['sessionId'])\n") % (
-                    str(ROOT / "scripts"), self.codex.pid)
-        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                             env=self.env, timeout=30).stdout.strip()
-        self.assertEqual(out, SID)
+    def test_a_release_binary_name_counts_as_codex(self):
+        proc = self._fake_proc([40, 1], ["bash", "codex-x86_64-unknown-linux-musl"])
+        self.assertEqual(self._walk(proc, 40), "1")
 
     def test_two_starts_at_once_both_succeed(self):
         procs = [subprocess.Popen([sys.executable, str(SCRIPT), str(self.codex.pid)],
@@ -194,7 +189,10 @@ class CodexSession(unittest.TestCase):
                  for _ in range(4)]
         payload = json.dumps({"hook_event_name": "SessionStart", "session_id": SID,
                               "cwd": "/tmp/project"})
-        outs = [p.communicate(payload, timeout=30) for p in procs]
+        for p in procs:                 # all four hooks have the input before any is waited on
+            p.stdin.write(payload)
+            p.stdin.close()
+        outs = [(p.wait(timeout=30), p.stderr.read()) for p in procs]
         self.assertEqual([p.returncode for p in procs], [0] * 4, outs)
 
     def test_a_dead_codex_process_is_a_clear_error(self):
