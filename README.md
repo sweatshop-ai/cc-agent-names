@@ -233,6 +233,25 @@ EOF
 Your next session is one of those, picked at random from the ones no live
 session is holding.
 
+**Keep some names out.** A colleague called Yuki makes "check with Yuki" ambiguous.
+List the names to avoid in `~/.claude/agent-names/blocklist.txt`, one per line
+(`#` comments and blank lines are skipped, case does not matter):
+
+```
+# colleagues
+Yuki
+Amir
+```
+
+It is subtracted from whichever pool is active, the bundled one or your own
+`names.txt`, so upgrades keep adding names and these stay out. Blocking `Yuki`
+also blocks the `Yuki-2` names handed out when sessions outnumber names, and
+`agent-name set` refuses a blocked name. A project or session that had
+remembered a name you then block gets a new one at its next pick. A work area's
+roster skips a blocked name, and a `CAN_NAME` that is blocked is refused: the
+session is handed no name. A session that is already running keeps its name
+until it ends.
+
 **Make the list long: more names than the repos you work in, plus a few.** Fifty
 is comfortable for most people. The bundled roster is 217.
 
@@ -406,6 +425,7 @@ Everything user-editable lives in `~/.claude/agent-names/`:
 | File | Purpose |
 |---|---|
 | `names.txt` | Your own roster. Create it to override the bundled pool; upgrades never touch it. Delete a name and no project will use it again. |
+| `blocklist.txt` | Names never to hand out, one per line. Subtracted from the bundled roster or your own `names.txt`. |
 | `projects.json` | Which name each project keeps. Delete an entry to let a project pick a new one. |
 | `areas.json` | Work areas and their rosters (see [Names per work area](#names-per-work-area)). A spent roster grows here on its own. |
 | `config.json` | `statusline` (inner command), `fast` (use the native renderer). |
@@ -445,9 +465,16 @@ Sessions already running when you install are named in place by `./install.sh`;
 to do it by hand at any time:
 
 ```bash
-python3 scripts/adopt_all.py --dry-run   # see what would change
-python3 scripts/adopt_all.py
+python3 scripts/adopt_all.py --dry-run   # see what would change; ends with "plan ID"
+python3 scripts/adopt_all.py             # do it
+python3 scripts/adopt_all.py --plan ID   # do exactly what the preview showed, or refuse
 ```
+
+`--plan` rehearses first and exits 3 with nothing renamed if sessions started,
+exited or took names since the preview; exit 3 after a run means they changed
+during it. A plain run, as `install.sh` does, acts on the state it finds. Every
+pick is seeded with its session id through `CAN_SEED` (also usable on
+`pick_name.py` by hand: the same seed and state give the same name).
 
 Names you set yourself with `/rename` report `nameSource: "user"` and are never
 touched.

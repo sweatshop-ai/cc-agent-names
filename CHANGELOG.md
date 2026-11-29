@@ -5,6 +5,31 @@
 - **A session keeps its name across `/clear`** (#5): `/clear` gives the running process a new
   session id and Claude Code puts an assigned name back to a derived label. The hook now carries
   the name over when the same process (pid and start time) turns up under a new id.
+- **`adopt_all.py` no longer renames a resident (#17)**: a live session the
+  picker named off-roster, such as one started with `CAN_NAME=James`, is ours
+  and is left alone.
+- **`adopt_all.py --dry-run` is what the real run does (#18)**: picks are seeded
+  by session id, so the same registry state gives the same names. The preview
+  ends with a plan id; `adopt_all.py --plan ID` rehearses first and refuses,
+  writing nothing, if the sessions changed since the preview. The preview's
+  copy of the state follows symlinks instead of keeping them.
+
+### 0.9.0: names you never want handed out
+
+- **`~/.claude/agent-names/blocklist.txt`.** One name per line, same syntax as
+  `names.txt`, case-insensitive. It is subtracted from the active pool, bundled
+  or your own, so a colleague's first name stays out without copying the whole
+  roster into your own `names.txt` and losing every name added by upgrades.
+- Blocking `Anna` also blocks `Anna-2`, the overflow name.
+- A work area's roster skips a blocked name, and a blocked name never joins a
+  roster. `CAN_NAME` set to a blocked name is refused: nothing is handed out.
+- A project's remembered name, or a session's own (assigned or picked), that is
+  now blocked is not handed back; the next pick chooses another.
+- `agent-name set` refuses a blocked name: exit 1, nothing remembered.
+- A running session keeps its name until it ends.
+
+### Also
+
 - **Codex sessions get a name from the shared registry**: `scripts/codex_session.py`
   reserves one on `SessionStart` and releases it on `SessionEnd`; a bad session id or
   a missing Codex process is a one-line error. See "Codex sessions" in the README.
