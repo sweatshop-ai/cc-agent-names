@@ -100,8 +100,7 @@ def set_name(session_id, name, cfg=None, proc="/proc"):
         if rec and registry.is_live(rec, proc):
             # Keep which process it is, or a /clear before the hook next runs
             # finds nothing to carry.
-            sessions[session_id]["pid"] = rec["pid"]
-            sessions[session_id]["procStart"] = str(rec["procStart"])
+            claim(sessions, session_id, rec["pid"], rec["procStart"])
     _locked(cfg, remember)
 
     if rec and registry.is_live(rec, proc):
@@ -158,33 +157,41 @@ def carry(session_id, rec, cfg=None):
     pid, start = rec.get("pid"), str(rec.get("procStart") or "")
     if not session_id or not pid or not start:
         return
+    _locked(cfg, lambda sessions: claim(sessions, session_id, pid, start))
 
-    def stamp(sessions):
-        entry = sessions.get(session_id)
-        if not isinstance(entry, dict) or "pid" not in entry:
-            # No entry, or one made without knowing the process (the status
-            # line can pick for the new id before this hook runs): this id has
-            # not claimed the process yet, so the earlier id's entry is its own.
-            prior = [(sid, e) for sid, e in sessions.items()
-                     if sid != session_id and isinstance(e, dict) and e.get("name")
-                     and e.get("pid") == pid and e.get("procStart") == start]
-            if prior:
-                old_id, old = prior[0]
-                entry = sessions[session_id] = {k: old[k] for k in
-                                                ("name", "assigned", "told") if k in old}
-                entry["last_used"] = int(time.time())
-                # The process belongs to its newest id alone: a later clear
-                # starts from this entry, and `forget` here is not undone by an
-                # older one.
-                del old["pid"], old["procStart"]
-            elif isinstance(entry, dict):
-                pass
-            else:
-                return False
-        elif entry.get("pid") == pid and entry.get("procStart") == start:
+
+def claim(sessions, session_id, pid, start):
+    """Make `session_id` the owner of this process in `sessions`, in place.
+
+    Returns False when nothing changed. A process belongs to its newest id
+    alone: every other entry loses the stamp, so a later clear starts from this
+    entry, a tie between ids cannot happen, and `forget` on this id is not
+    undone by an older one. The picker calls this under its own lock.
+    """
+    pid, start = pid, str(start)
+    entry = sessions.get(session_id)
+    if not isinstance(entry, dict) or "pid" not in entry:
+        # No entry, or one made without knowing the process: this id has not
+        # claimed it yet, so the earlier id's entry is its own.
+        prior = [(sid, e) for sid, e in sessions.items()
+                 if sid != session_id and isinstance(e, dict) and e.get("name")
+                 and e.get("pid") == pid and e.get("procStart") == start]
+        if prior:
+            old_id, old = prior[0]
+            entry = sessions[session_id] = {k: old[k] for k in
+                                            ("name", "assigned", "told") if k in old}
+            entry["from"] = old_id       # its reservations are this session's too
+            entry["last_used"] = int(time.time())
+        elif not isinstance(entry, dict):
             return False
-        entry["pid"], entry["procStart"] = pid, start
-    _locked(cfg, stamp)
+    elif entry.get("pid") == pid and entry.get("procStart") == start:
+        return False
+    entry["pid"], entry["procStart"] = pid, start
+    for sid, e in sessions.items():
+        if sid != session_id and isinstance(e, dict) and e.get("pid") == pid \
+                and e.get("procStart") == start:
+            del e["pid"], e["procStart"]
+    return True
 
 
 def forget(session_id, cfg=None):

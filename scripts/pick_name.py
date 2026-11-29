@@ -40,6 +40,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agent_name  # noqa: E402
 import areas  # noqa: E402
 import registry  # noqa: E402
 
@@ -258,11 +259,23 @@ def main():
                     if isinstance(v, dict)
                     and now - (v.get("last_used") or 0) < SESSION_TTL}
 
+        # The same process under an earlier id is this session: /clear gives a
+        # new id, not a new conversation. The callers say which process it is.
+        pid, start = os.environ.get("CAN_PID") or "", os.environ.get("CAN_PROCSTART") or ""
+        mine_sids = {sid, (sessions.get(sid) or {}).get("from") if isinstance(
+            sessions.get(sid), dict) else None}
+        if sid and pid.isdigit() and start:
+            # What an earlier id of this process reserved is this session's too.
+            mine_sids |= {s for s, e in sessions.items() if isinstance(e, dict)
+                          and e.get("pid") == int(pid) and e.get("procStart") == start}
+            if agent_name.claim(sessions, sid, int(pid), start):
+                save_map(sessions_file, sessions)
+
         # A session's own reservation must not count against it. The statusline
         # can adopt the same session twice inside the window, and the second pass
         # would otherwise find the name it just chose already spoken for.
         taken = live_names(sid) | {n for n, e in held.items()
-                                   if not sid or reservation(e)[1] != sid}
+                                   if not sid or reservation(e)[1] not in mine_sids}
         free = [n for n in pool if n not in taken]
 
         remembered = (projects.get(key) or {}).get("name")
@@ -322,6 +335,9 @@ def main():
 
         if sid:
             sessions[sid] = {"name": chosen, "last_used": int(now)}
+            for k in ("pid", "procStart"):
+                if k in entry:
+                    sessions[sid][k] = entry[k]            # which process it is
             if entry.get("told"):
                 sessions[sid]["told"] = entry["told"]   # what the hook last said
             if chosen == mine and entry.get("assigned"):

@@ -35,7 +35,7 @@ cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
 dry_run = "--dry-run" in sys.argv
 
 
-def pick(cwd, session_id=""):
+def pick(cwd, session_id="", rec=None):
     """Choose a name for a session, keyed to the directory that session is in.
 
     Not to ours: adopting a batch of sessions from one terminal must still give
@@ -46,7 +46,9 @@ def pick(cwd, session_id=""):
     Keyed to its id too, so a session adopted here answers to the same name
     afterwards rather than being re-picked the next time Claude Code relabels it.
     """
-    env = dict(os.environ, CAN_CWD=cwd or os.getcwd(), CAN_SESSION=session_id)
+    env = dict(os.environ, CAN_CWD=cwd or os.getcwd(), CAN_SESSION=session_id,
+               CAN_PID=str((rec or {}).get("pid") or ""),
+               CAN_PROCSTART=str((rec or {}).get("procStart") or ""))
     # CAN_NAME belongs to the shell this runs from, not to the sessions it adopts.
     env.pop("CAN_NAME", None)
     try:
@@ -127,7 +129,7 @@ def adopt():
             continue
 
         old = rec.get("name") or "?"
-        new = pick(rec.get("cwd") or "", rec.get("sessionId") or "")
+        new = pick(rec.get("cwd") or "", rec.get("sessionId") or "", rec)
         if not new:
             continue
 

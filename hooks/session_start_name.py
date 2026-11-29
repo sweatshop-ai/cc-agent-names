@@ -86,10 +86,12 @@ def peer_file(session_id):
         time.sleep(WAIT_STEP)
 
 
-def pick(cwd, session_id):
+def pick(cwd, session_id, rec=None):
     # The session's own directory decides which project's name it inherits; its
     # id decides whether it already has one of its own to go back to.
-    env = dict(os.environ, CAN_CWD=cwd or os.getcwd(), CAN_SESSION=session_id)
+    env = dict(os.environ, CAN_CWD=cwd or os.getcwd(), CAN_SESSION=session_id,
+               CAN_PID=str((rec or {}).get("pid") or ""),
+               CAN_PROCSTART=str((rec or {}).get("procStart") or ""))
     try:
         out = subprocess.run([sys.executable, str(PICK)], env=env,
                              capture_output=True, text=True, timeout=8)
@@ -214,7 +216,7 @@ def main():
                 agent_name.mark_told(session_id, existing, CFG)
         return
 
-    name = pick(rec.get("cwd") or payload.get("cwd") or "", session_id)
+    name = pick(rec.get("cwd") or payload.get("cwd") or "", session_id, rec)
     if not name:
         return
     if write_name(path, name, pool, fixed, assigned):
