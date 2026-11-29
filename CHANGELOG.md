@@ -4,6 +4,9 @@
 
 - **The status line labels a boss and a concierge**: `Anton [boss]`, `Fatima [concierge]`.
   Display only; the name in the peer record, `ListAgents` and `SendMessage` stays bare.
+- **`.scratch/` is no longer tracked**: it is now in `.gitignore`. A checkout that pulls
+  past this change has its unmodified copies of the files under `.scratch/` removed by Git,
+  so copy `.scratch/` out first if it holds local notes.
 
 ## 0.8.0
 
