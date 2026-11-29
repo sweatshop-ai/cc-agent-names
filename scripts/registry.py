@@ -57,7 +57,7 @@ def _stat(pid, proc):
         # The command sits in parentheses and may itself hold spaces and
         # parentheses, so the fields are counted from the last one.
         return text[text.rindex(")") + 2:].split()
-    except (OSError, TypeError, ValueError):
+    except (OSError, TypeError, ValueError, OverflowError):
         return None
 
 
@@ -147,6 +147,13 @@ def by_pid(pid, cfg=None):
     return _read(config_dir(cfg) / "sessions" / f"{pid}.json")
 
 
+def _holds(rec, pid):
+    try:
+        return int(rec.get("pid")) == pid
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def sessions_of(pid, cfg=None, proc="/proc"):
     """Every live record held by this pid, in file-name order.
 
@@ -162,7 +169,9 @@ def sessions_of(pid, cfg=None, proc="/proc"):
     found = []
     for path in paths:
         rec = _read(path)
-        if rec is not None and is_live(rec, proc):
+        if rec is None or not _holds(rec, pid):
+            continue                      # a file named for one pid, written for another
+        if is_live(rec, proc):
             found.append(rec)
     return found
 

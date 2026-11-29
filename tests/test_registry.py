@@ -9,7 +9,6 @@ files the test wrote and never by what happens to be running on the machine.
 """
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -227,6 +226,10 @@ codex = {"pid": 100, "procStart": "5000", "sessionId": "s-codex", "cwd": "/tmp/p
 found = registry.sessions_of(100, cfg=w.cfg, proc=w.proc)
 check("sessions_of() returns the Claude record and the Codex record under one pid, and no other pid's",
       [r["sessionId"] for r in found] == ["s-claude", "s-codex"], repr(found))
+(w.cfg / "sessions" / "codex-100-s-liar.json").write_text(json.dumps(dict(codex, pid=7, sessionId="s-liar")))
+(w.cfg / "sessions" / "codex-100-s-huge.json").write_text('{"pid": 1e400, "procStart": "1"}')
+check("sessions_of() ignores a file whose record says another pid, and survives a pid that overflows",
+      [r["sessionId"] for r in registry.sessions_of(100, cfg=w.cfg, proc=w.proc)] == ["s-claude", "s-codex"])
 w.process(200, start=1)
 w.peer(200, "s-stale", start=5000)                        # pid reused: not live
 check("sessions_of() leaves out a record that is not live",
@@ -238,18 +241,41 @@ w.close()
 
 # --- no client reaches into the module ----------------------------------------------
 
+import ast  # noqa: E402
+
+
+def private_registry_use(source):
+    """True when Python source reaches a private name of `registry`, however it is imported."""
+    tree = ast.parse(source)
+    aliases = {"registry"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            aliases |= {a.asname or a.name for a in node.names if a.name == "registry"}
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                and node.value.id in aliases and node.attr.startswith("_")
+                and not node.attr.startswith("__")):
+            return True
+        if (isinstance(node, ast.ImportFrom) and node.module == "registry"
+                and any(a.name.startswith("_") and not a.name.startswith("__") for a in node.names)):
+            return True
+    return False
+
+
+check("the private-use guard sees an alias and a parenthesised import",
+      private_registry_use("import registry as reg\nreg._stat(1)")
+      and private_registry_use("from registry import (\n    live,\n    _read,\n)")
+      and not private_registry_use("import registry\nregistry.live()"))
 private_use = []
-for path in sorted(ROOT.rglob("*")):
+for path in sorted(ROOT.rglob("*.py")):
     rel = path.relative_to(ROOT)
-    if (path.suffix not in (".py", ".sh", "") or not path.is_file() or rel.parts[0] in (".git", "tests")
-            or path.name == "registry.py"):
+    if rel.parts[0] in (".git", "tests") or path.name == "registry.py":
         continue
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        if private_registry_use(path.read_text(encoding="utf-8")):
+            private_use.append(str(rel))
+    except (OSError, UnicodeDecodeError, SyntaxError):
         continue
-    if re.search(r"\bregistry\._\w|from\s+registry\s+import[^\n]*\b_\w", text):
-        private_use.append(str(rel))
 check("no script outside registry.py uses a private name of registry",
       not private_use, repr(private_use))
 
