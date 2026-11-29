@@ -182,6 +182,34 @@ class CodexSession(unittest.TestCase):
         proc = self._fake_proc([40, 1], ["bash", "codex-x86_64-unknown-linux-musl"])
         self.assertEqual(self._walk(proc, 40), "1")
 
+    def _by_pid(self, pid):
+        code = ("import sys; sys.path.insert(0, %r); import registry\n"
+                "r = registry.by_pid(%d); print(r and r['sessionId'])\n") % (
+                    str(ROOT / "scripts"), pid)
+        return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                              env=self.env, timeout=30).stdout.strip()
+
+    def test_a_codex_record_is_found_by_its_pid(self):
+        self.hook("SessionStart")
+        self.assertEqual(self._by_pid(self.codex.pid), SID)
+
+    def test_a_reused_pid_with_another_start_time_is_rejected(self):
+        self.hook("SessionStart")
+        path = self.record()
+        rec = json.loads(path.read_text())
+        rec["procStart"] = str(int(rec["procStart"]) + 1)   # the pid now belongs to another process
+        path.write_text(json.dumps(rec))
+        self.assertEqual(self._by_pid(self.codex.pid), "None")
+
+    def test_a_name_held_by_a_codex_session_is_taken_for_the_claude_pick(self):
+        self.roster.write_text("Anna\n", encoding="utf-8")
+        self.hook("SessionStart")
+        self.assertIn("Anna", self.record().read_text())
+        env = {**self.env, "CAN_SESSION": "a-claude-session", "CAN_CWD": "/tmp/elsewhere"}
+        out = subprocess.run([sys.executable, str(ROOT / "scripts" / "pick_name.py")],
+                             capture_output=True, text=True, env=env, timeout=30).stdout.strip()
+        self.assertEqual(out, "Anna-2")
+
     def test_two_starts_at_once_both_succeed(self):
         procs = [subprocess.Popen([sys.executable, str(SCRIPT), str(self.codex.pid)],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,

@@ -362,9 +362,8 @@ Codex too; `CAN_NAME` does not, so a Codex session never takes a resident's
 name. **Linux only**: it finds the Codex process through `/proc`,
 and on a system without it the hook exits 1 with `Linux only (needs /proc)`.
 
-Known limits: `whois` and the other readers that look a session up by process id
-do not see a Codex session yet, and a Claude resident (`CAN_NAME`) can still start
-under a name a Codex session already holds.
+A Claude resident started with `CAN_NAME` keeps its fixed name even when a Codex
+session already holds it; that override is by design.
 
 On `SessionStart` it reserves a name and prints it for Codex to read; on
 `SessionEnd` it releases it. The record is `sessions/codex-<pid>-<session id>.json`
