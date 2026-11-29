@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -60,13 +61,16 @@ def peer(cfg, proc, start, sid, name, source):
     return path
 
 
-def run_hook(env_extra, other_holder=None, broken=False):
+def run_hook(env_extra, other_holder=None, broken=False, reserved=None):
     """Run the hook for a derived-label session; returns (rc, stdout, name in its peer file)."""
     with tempfile.TemporaryDirectory() as tmp:
         cfg = Path(tmp) / "cfg"
         (cfg / "agent-names").mkdir(parents=True)
         (cfg / "sessions").mkdir()
         (cfg / "agent-names" / "names.txt").write_text("Anna\nBea\nCleo\n")
+        if reserved:      # a session that is starting has reserved the name; no record yet
+            (cfg / "agent-names" / "reservations.json").write_text(json.dumps(
+                {reserved: {"at": time.time(), "sid": "s-starting"}}))
         procs = []
         try:
             mine, start = sleeper()
@@ -104,12 +108,29 @@ check("and a resident nobody else holds is told its name with no warning",
       name == "James" and "Your name in this session is James" in context
       and "held by" not in context, f"{name!r} {stdout!r}")
 
+rc, stdout, name = run_hook({"CAN_NAME": "James"}, reserved="James")
+context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"] if stdout.strip() else ""
+check("a resident's clash with a reservation made before the record exists reaches the context",
+      rc == 0 and name == "James" and "James is reserved by a session that is starting" in context,
+      f"{rc} {name!r} {stdout!r}")
+
 rc, stdout, name = run_hook({}, broken=True)
 check("a picker that raises does not block the session: exit 0, no output, label kept",
       rc == 0 and stdout.strip() == "" and name == "derived-label", f"{rc} {stdout!r} {name!r}")
 rc, stdout, name = run_hook({})
 check("and the same session is named once the picker works",
       rc == 0 and name in ("Anna", "Bea", "Cleo"), f"{rc} {name!r}")
+
+# agent-name refuses a resident's name
+with tempfile.TemporaryDirectory() as tmp:
+    cfg = Path(tmp) / "cfg"
+    (cfg / "agent-names").mkdir(parents=True)
+    (cfg / "agent-names" / "residents.txt").write_text("James\n")
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=str(cfg), HOME=tmp)
+    out = subprocess.run([sys.executable, str(ROOT / "scripts" / "agent_name.py"), "set", "s-x", "James"],
+                         capture_output=True, text=True, timeout=30, env=env)
+    check("agent-name set refuses a resident's name",
+          out.returncode == 1 and "resident" in out.stderr, f"{out.returncode} {out.stderr!r}")
 
 # agent-name honours CAN_BLOCKLIST, as the picker does
 with tempfile.TemporaryDirectory() as tmp:

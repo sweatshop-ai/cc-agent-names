@@ -11,7 +11,10 @@ and answers every question the picker, the hook, the status line and
                      off one: a name this plugin could have given
     area_for(cwd)    the work area covering a directory, its roster minus the
                      blocked names
-    residents        names kept for sessions started with CAN_NAME (none yet)
+    residents        names kept for sessions started with CAN_NAME, from the
+                     optional `residents.txt` beside `names.txt`
+    is_reserved(n)   blocked, or a resident's: never handed to a session that
+                     has no `CAN_NAME`, even while the resident is offline
     valid(name)      the one test a name passes before a model may see it
 
 `blocklist.py` and `areas.py` stay as the readers of their files.
@@ -107,6 +110,7 @@ class Settings:
     names_file: Path = None
     blocklist_file: Path = None
     areas_file: Path = None
+    residents_file: Path = None
     seed: str = ""
     name: str = ""
     lock_timeout: float = 5.0
@@ -138,6 +142,10 @@ class Settings:
         return Path(self.blocklist_file or blocklist.path_of(self.cfg))
 
     @property
+    def residents_path(self):
+        return Path(self.residents_file or self.state / "residents.txt")
+
+    @property
     def areas_path(self):
         return Path(self.areas_file or areas.path_of(self.state))
 
@@ -160,11 +168,12 @@ def _roster(path):
 
 class Policy:
     def __init__(self, pool, blocked, area_table, residents=()):
-        self.pool = pool                     # the roster, blocked names removed
         self.blocked = blocked               # case-folded blocklist
+        self.residents = frozenset(residents)
+        self.reserved = frozenset(blocked) | {r.casefold() for r in self.residents}
+        self.pool = [n for n in pool if n.casefold() not in self.reserved]  # the roster, minus blocked and resident names
         self.areas = area_table              # every area, rosters as written
         self.in_areas = areas.names(area_table)
-        self.residents = frozenset(residents)
         self._members = set(pool) | self.in_areas
 
     @classmethod
@@ -175,13 +184,21 @@ class Policy:
         blocked = blocklist.load(settings.cfg, settings.blocklist_path)
         roster = _roster(settings.roster_path)
         pool = [n for n in roster if not blocklist.is_blocked(n, blocked)]
+        residents = _roster(settings.residents_path)
         table = areas.load(settings.areas_path)
         table = {k: dict(a, roster=[n for n in a["roster"] if roster_name(n)])
                  for k, a in table.items()}
-        return cls(pool, blocked, table)
+        return cls(pool, blocked, table, residents)
 
     def is_blocked(self, name):
         return blocklist.is_blocked(name, self.blocked)
+
+    def is_resident(self, name):
+        return (name or "").casefold() in {r.casefold() for r in self.residents}
+
+    def is_reserved(self, name):
+        """Blocked, or a resident's name."""
+        return (name or "").casefold() in self.reserved
 
     def allowed(self, name):
         """Valid, and not blocked."""
@@ -200,10 +217,10 @@ class Policy:
     def area_for(self, cwd):
         """(name, area) of the work area covering cwd, or (None, None).
 
-        The area's roster leaves out blocked names: they stay in the file and
+        The area's roster leaves out blocked and resident names: they stay in the file and
         in `in_areas`, so no other area takes them, but are never handed out.
         """
         name, area = areas.match(cwd, self.areas)
         if area is not None:
-            area = dict(area, roster=[n for n in area["roster"] if not self.is_blocked(n)])
+            area = dict(area, roster=[n for n in area["roster"] if not self.is_reserved(n)])
         return name, area

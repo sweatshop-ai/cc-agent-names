@@ -98,7 +98,7 @@ def get_name(session_id, cfg=None, proc="/proc"):
     entry = memory.load_map(state_dir(cfg) / "sessions.json").get(session_id)
     name = (entry or {}).get("name") or "" if isinstance(entry, dict) else ""
     # The picker will not restore a blocked name, so it is not the name to expect.
-    if name and (not naming.valid(name) or _is_blocked(name, cfg)):
+    if name and (not naming.valid(name) or naming.Policy.load(_settings(cfg)).is_reserved(name)):
         return ""
     return name
 
@@ -130,6 +130,10 @@ def main(argv):
         if _is_blocked(name):
             print(f"agent-name: {name} is on the blocklist "
                   f"({_settings().blocklist_path})", file=sys.stderr)
+            return 1
+        if naming.Policy.load(_settings()).is_resident(name):
+            print(f"agent-name: {name} is a resident's name ({_settings().residents_path})",
+                  file=sys.stderr)
             return 1
         print(set_name(args[0], name))
         return 0

@@ -167,7 +167,7 @@ def decide(policy, snap, request, rng):
     fixed = request.fixed
     if fixed and not policy.allowed(fixed):
         return Decision()                    # a resident's blocked or invalid name is refused
-    pool, in_areas, blocked = policy.pool, policy.in_areas, policy.blocked
+    pool, in_areas, blocked = policy.pool, policy.in_areas, policy.reserved
     area_name, area = policy.area_for(request.cwd)
     taken, spoken_for = snap.taken, snap.spoken_for
 
@@ -175,7 +175,7 @@ def decide(policy, snap, request, rng):
     # Editing a name out of names.txt is how you retire it, and blocklist.txt is
     # how you keep one out of a roster you do not own. A preference recorded
     # before that must not resurrect it.
-    if remembered and (remembered not in pool or policy.is_blocked(remembered)
+    if remembered and (remembered not in pool or policy.is_reserved(remembered)
                        or not naming.valid(remembered)):
         remembered = None
 
@@ -191,7 +191,7 @@ def decide(policy, snap, request, rng):
     # session is the exception: it is handed back its own name, blocked or not.
     if mine and not naming.valid(mine):
         mine = None                  # stored before names were validated, or by hand
-    elif mine and policy.is_blocked(mine):
+    elif mine and policy.is_reserved(mine):
         if not request.running:
             mine = None
     elif mine and (not entry.get("assigned") and base_name(mine) not in pool
@@ -207,6 +207,9 @@ def decide(policy, snap, request, rng):
         chosen = fixed
         if fixed in snap.live:
             warnings = (f"{fixed} is held by a live session; two sessions now answer to it",)
+        elif fixed in snap.taken:
+            # Reserved by a session that is starting: its record is not written yet.
+            warnings = (f"{fixed} is reserved by a session that is starting; two sessions will answer to it",)
     elif mine and mine not in taken:
         chosen = mine                        # this session's own name, free
     elif area is not None:
