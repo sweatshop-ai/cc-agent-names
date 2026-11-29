@@ -25,6 +25,7 @@ SCRIPT = ROOT / "scripts" / "codex_session.py"
 SID = "019ab3c4-1111-7222-8333-444455556666"
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"), "codex_session.py is Linux only (/proc)")
 class CodexSession(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
