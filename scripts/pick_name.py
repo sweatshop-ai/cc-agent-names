@@ -58,6 +58,10 @@ SESSION_TTL = 30 * 24 * 3600
 
 cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
 state = cfg / "agent-names"
+# CAN_SEED makes every random choice a function of the seed and the state, so a
+# caller that asks twice about the same state (adopt_all's preview, then its run)
+# gets the same answer. Unset, each pick is a fresh roll, as it always was.
+rng = random.Random(os.environ["CAN_SEED"]) if os.environ.get("CAN_SEED") else random
 names_file = Path(os.environ.get("CAN_NAMES") or (state / "names.txt"))
 if not names_file.is_file():
     names_file = Path(__file__).resolve().parent.parent / "data" / "names.txt"
@@ -175,7 +179,7 @@ def release(name):
 
 def suffixed(pool, taken, blocked=frozenset()):
     """More sessions than names: suffix rather than collide."""
-    base = random.choice(pool)
+    base = rng.choice(pool)
     n = 2
     while f"{base}-{n}" in taken or f"{base}-{n}".casefold() in blocked:
         n += 1
@@ -199,7 +203,7 @@ def area_pick(area, taken, pool, in_areas, spoken_for, blocked=frozenset()):
         # An empty roster (a malformed one reads as []) borrows no area's name.
         own = area["roster"] or [n for n in pool if n not in in_areas]
         return (suffixed(own, taken | in_areas, blocked) if own else None), False
-    return random.choice([n for n in newcomers if n not in spoken_for] or newcomers), True
+    return rng.choice([n for n in newcomers if n not in spoken_for] or newcomers), True
 
 
 def main():
@@ -314,7 +318,7 @@ def main():
             # an area's name only when nothing else is free.
             outside = [n for n in free if n not in in_areas]
             fresh = [n for n in outside if n not in spoken_for]
-            chosen = random.choice(fresh or outside or free)
+            chosen = rng.choice(fresh or outside or free)
             if not remembered:
                 # First session in this project: this becomes its name.
                 projects[key] = {"name": chosen, "last_used": int(now)}
