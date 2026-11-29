@@ -97,17 +97,7 @@ def by_pid(pid, cfg=None):
         pid = int(pid)
     except (TypeError, ValueError):
         return None
-    sessions = config_dir(cfg) / "sessions"
-    rec = _read(sessions / f"{pid}.json")
-    if rec is None:
-        # A Codex session's record is codex-<pid>-<session id>.json. A pid is
-        # reused, so only a record whose process start time still matches the
-        # live process counts; of those the newest wins.
-        found = [r for r in (_read(p) for p in sessions.glob(f"codex-{pid}-*.json"))
-                 if r is not None and is_live(r)]
-        found.sort(key=lambda r: Path(r["path"]).stat().st_mtime, reverse=True)
-        rec = found[0] if found else None
-    return rec
+    return _read(config_dir(cfg) / "sessions" / f"{pid}.json")
 
 
 def by_sid(session_id, cfg=None, proc="/proc"):
