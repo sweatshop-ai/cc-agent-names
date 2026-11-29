@@ -22,7 +22,8 @@ CFG = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
 
 def codex_pid():
     parent = os.getppid()
-    for pid in [parent, *registry.ancestors(parent, PROC)]:   # PID 1 counts: Codex is PID 1 in a container
+    # ancestors() ends with PID 1, which counts: Codex is PID 1 in a container.
+    for pid in [parent, *registry.ancestors(parent, PROC)]:
         try:
             comm = (Path(PROC) / str(pid) / "comm").read_text().strip()
         except OSError:

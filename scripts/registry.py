@@ -2,7 +2,8 @@
 """Claude Code's session registry: which sessions are alive, and their records.
 
 Claude Code publishes one peer file per running session,
-`$CLAUDE_CONFIG_DIR/sessions/<pid>.json`. It writes the file when a session
+`$CLAUDE_CONFIG_DIR/sessions/<pid>.json`; the Codex hook adds
+`codex-<pid>-<session id>.json` beside them. It writes the file when a session
 starts and does not always remove it when the session ends, so a file that
 exists says only that a session *was* there.
 
@@ -29,7 +30,7 @@ Used as a CLI from shell scripts:
     registry.py by-pid PID      the record, or exit 1
     registry.py own             the record of the session this runs under
 
-As a library, besides the lookups above: `process(pid)` and `ancestors(pid)`
+As a library, besides `live`, `by_sid`, `by_pid`, `own` and `is_live`: `process(pid)` and `ancestors(pid)`
 read /proc without a client having to parse it, and `sessions_of(pid)` lists
 every live record under one pid, Claude's `<pid>.json` and Codex's
 `codex-<pid>-<session id>.json` alike.
@@ -80,14 +81,17 @@ def process(pid, proc="/proc"):
 def ancestors(pid, proc="/proc"):
     """The pids above this one, parent first, up to and including pid 1.
 
-    The walk stops at the first pid with no /proc entry, and after 32 steps, so
-    a loop in a fake or damaged tree ends too. Empty when `pid` itself is gone.
+    The walk stops at the first pid with no /proc entry, and at a pid it has
+    already seen, so a loop in a fake or damaged tree ends too. Empty when `pid`
+    itself is gone.
     """
     found = []
+    seen = set()
     info = process(pid, proc)
-    while info and len(found) < 32:
+    while info:
+        seen.add(info["pid"])
         parent = info["ppid"]
-        if parent < 1:
+        if parent < 1 or parent in seen:
             break
         info = process(parent, proc)
         if info is None:
@@ -135,7 +139,7 @@ def _read(path):
 
 
 def by_pid(pid, cfg=None):
-    """The peer file named after this pid, live or not, or None."""
+    """The Claude peer file named after this pid (not a Codex one), live or not, or None."""
     try:
         pid = int(pid)
     except (TypeError, ValueError):

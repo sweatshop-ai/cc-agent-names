@@ -9,6 +9,7 @@ files the test wrote and never by what happens to be running on the machine.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -213,7 +214,7 @@ check("ancestors() stops at a parent that is gone",
 w.process(50, ppid=60)
 w.process(60, ppid=50)                                    # a loop
 check("ancestors() ends on a loop",
-      len(registry.ancestors(50, proc=w.proc)) == 32)
+      registry.ancestors(50, proc=w.proc) == [60], repr(registry.ancestors(50, proc=w.proc)))
 w.close()
 
 w = World()
@@ -236,8 +237,6 @@ check("sessions_of() answers an empty list for a pid with no record or a garbled
 w.close()
 
 # --- no client reaches into the module ----------------------------------------------
-
-import re  # noqa: E402
 
 private_use = []
 for path in sorted(ROOT.rglob("*")):
