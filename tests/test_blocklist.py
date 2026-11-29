@@ -273,8 +273,10 @@ def fire(c, sid, event):
 
 # 1. A job Claude Code relabels after its name was blocked gets its name back.
 c = Cfg(roster=["Anna", "Bo"], blocked=["Anna"])
-c.write("sessions.json", {"s-r1": {"name": "Anna", "last_used": int(time.time())}})
 proc, peer = live_peer(c, "r1", "s-r1", "fix the login page", kind="bg")
+rec1 = json.loads(peer.read_text())
+c.write("sessions.json", {"s-r1": {"name": "Anna", "last_used": int(time.time()),
+                                   "pid": rec1["pid"], "procStart": rec1["procStart"]}})
 fire(c, "s-r1", "UserPromptSubmit")
 check("a relabelled running job gets its blocked name back, not a new one",
       json.loads(peer.read_text())["name"] == "Anna", peer.read_text())
@@ -320,6 +322,29 @@ t.join()
 check("a resumed session whose live file comes late is named there, not skipped",
       json.loads(box["peer"].read_text())["name"] == "Bo", box["peer"].read_text())
 box["proc"].kill()
+c.close()
+
+# 1b. A resumed session (same id, a new process) is not running on the name its
+# id was given by an earlier run: if SessionStart missed it, it is named afresh.
+c = Cfg(roster=["Anna", "Bo"], blocked=["Anna"])
+c.write("sessions.json", {"s-r5": {"name": "Anna", "last_used": int(time.time()),
+                                   "pid": 1, "procStart": "1"}})
+proc, peer = live_peer(c, "r5", "s-r5", "new-label", source="derived")
+fire(c, "s-r5", "UserPromptSubmit")
+check("a resumed session is never handed back a blocked name",
+      json.loads(peer.read_text())["name"] == "Bo", peer.read_text())
+proc.kill()
+c.close()
+
+# 1c. A live session on a picked name blocked since is left alone at SessionStart
+# too (compaction, /clear), not only at a prompt.
+c = Cfg(roster=["Anna", "Bo"], blocked=["Anna"])
+proc, peer = live_peer(c, "r6", "s-r6", "Anna")
+out = fire(c, "s-r6", "SessionStart")
+check("a live session on a blocked picked name keeps it at SessionStart",
+      json.loads(peer.read_text())["name"] == "Anna" and out.stdout.strip() == "",
+      peer.read_text() + out.stdout)
+proc.kill()
 c.close()
 
 # 3. Blocking an off-roster name set with `agent-name set` leaves the running

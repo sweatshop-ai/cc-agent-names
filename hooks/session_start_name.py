@@ -199,6 +199,9 @@ def main():
     if rec.get("kind") not in NAMED_KINDS:
         return
 
+    # Whether the name remembered for this id was given to this very process,
+    # before carry restamps the entry: a resume is a new process.
+    same_process = agent_name.ran_as(session_id, rec, CFG)
     # A new id on a process we have seen is /clear: the name goes with it.
     agent_name.carry(session_id, rec, CFG)
 
@@ -215,6 +218,10 @@ def main():
         if rec.get("name") == assigned:
             return        # running on it: left alone, and never told a blocked name
         assigned = None
+    if (not fixed and not assigned and rec.get("name")
+            and rec.get("nameSource") not in MACHINE
+            and blocklist.is_blocked(rec["name"], blocked)):
+        return                # running on a name since blocked: left alone, not announced
     if not replaceable(rec, pool, assigned, fixed):
         # Already named -- by /rename, by us on an earlier start, by us on an
         # earlier prompt, or from outside with `agent-name set`. Tell the session
@@ -232,10 +239,10 @@ def main():
                 agent_name.mark_told(session_id, existing, CFG)
         return
 
-    # After SessionStart the session is running: a name it was given then is
-    # kept even if blocked since, when Claude Code relabels it over the name.
+    # A process that already holds this id's name keeps it even if blocked since,
+    # when Claude Code relabels it over the name. A resume is not that process.
     name = pick(rec.get("cwd") or payload.get("cwd") or "", session_id, rec,
-                running=event != "SessionStart")
+                running=same_process and event != "SessionStart")
     if not name:
         return
     if write_name(path, name, pool, fixed, assigned):
