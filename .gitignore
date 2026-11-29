@@ -1,3 +1,6 @@
 *.bak
 *.tmp
 __pycache__/
+# .scratch/ is no longer tracked. A checkout that pulls past this change has its
+# unmodified copies removed by Git: copy .scratch/ out first if it holds local notes.
+.scratch/

@@ -371,6 +371,53 @@ Writing `name` into `~/.claude/sessions/<pid>.json` directly still works until
 the next prompt: a name that is not on the roster and not assigned looks like
 Claude Code's own label, and the hook replaces it.
 
+## Codex sessions
+
+`scripts/codex_session.py` gives an OpenAI Codex session a name from the same
+roster and registry, so a Codex session and a Claude Code session never share
+one. The name comes from the same chooser the Claude hook runs, so
+[work areas](#names-per-work-area) and a session's remembered name apply to
+Codex too; `CAN_NAME` does not, so a Codex session never takes a resident's
+name. **Linux only**: it finds the Codex process through `/proc`,
+and on a system without it the hook exits 1 with `Linux only (needs /proc)`.
+
+`whois` does not see Codex sessions yet. A Claude resident started with `CAN_NAME` keeps its fixed name even when a Codex
+session (or another Claude session) already holds it; the picker then says so on
+stderr.
+
+On `SessionStart` it reserves a name and prints it for Codex to read; on
+`SessionEnd` it releases it. The record is `sessions/codex-<pid>-<session id>.json`
+in the Claude config directory, so the name picker counts its name as taken, like any other live peer. A session id outside `[A-Za-z0-9_-]{1,128}`, a hook with no
+Codex ancestor, a Codex process that has already exited and input the hook
+cannot read each print one line to stderr and exit 1, with no file written.
+
+Wire it in `~/.codex/hooks.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command",
+      "command": "sh -c 'exec python3 -B ~/path/to/cc-agent-names/scripts/codex_session.py'",
+      "timeout": 5}]}],
+    "SessionEnd": [{"hooks": [{"type": "command",
+      "command": "sh -c 'exec python3 -B ~/path/to/cc-agent-names/scripts/codex_session.py'",
+      "timeout": 3}]}]
+  }
+}
+```
+
+Codex runs a new hook only after you review and trust it: open `/hooks` in
+Codex once after editing the file and trust both entries, or no name is
+assigned. Codex limits a `SessionEnd` hook to 3 seconds.
+
+Point `~/path/to/cc-agent-names` at a git checkout of this repository: that path
+does not change when the plugin updates. The installed plugin sits in a
+directory named after its version
+(`~/.claude/plugins/cache/<marketplace>/agent-names/<version>`), which a plugin
+update replaces; if you point the hook there, edit both paths after every
+update. The `sh -c` wrapper makes the shell expand `~` whatever way Codex starts
+the command.
+
 ## Customising
 
 Everything user-editable lives in `~/.claude/agent-names/`:

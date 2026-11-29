@@ -295,6 +295,10 @@ def main():
             # A resident's name, set in its environment: the same on every run,
             # held or not, and no roster or project is consulted.
             chosen = fixed
+            if fixed in live_names(sid):
+                # The resident keeps its name; the clash is said, not silent.
+                print(f"pick_name: {fixed} is held by a live session; "
+                      "two sessions now answer to it", file=sys.stderr)
         elif mine and mine not in taken:
             chosen = mine                          # this session's own name, free
         elif area is not None:
