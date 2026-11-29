@@ -52,7 +52,7 @@ elif _args not in ([], ["--dry-run"]):
     sys.exit("usage: adopt_all.py [--dry-run | --plan ID]")
 
 
-def pick(cwd, session_id=""):
+def pick(cwd, session_id="", rec=None):
     """Choose a name for a session, keyed to the directory that session is in.
 
     Not to ours: adopting a batch of sessions from one terminal must still give
@@ -64,6 +64,8 @@ def pick(cwd, session_id=""):
     afterwards rather than being re-picked the next time Claude Code relabels it.
     """
     env = dict(os.environ, CAN_CWD=cwd or os.getcwd(), CAN_SESSION=session_id,
+               CAN_PID=str((rec or {}).get("pid") or ""),
+               CAN_PROCSTART=str((rec or {}).get("procStart") or ""),
                CAN_SEED=session_id or cwd or "")
     # CAN_NAME belongs to the shell this runs from, not to the sessions it adopts.
     env.pop("CAN_NAME", None)
@@ -235,7 +237,7 @@ def adopt(dry=False, quiet=False):
             continue
 
         old = rec.get("name") or "?"
-        new = pick(rec.get("cwd") or "", rec.get("sessionId") or "")
+        new = pick(rec.get("cwd") or "", rec.get("sessionId") or "", rec)
         if not new:
             continue
 

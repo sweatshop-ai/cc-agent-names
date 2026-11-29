@@ -100,6 +100,12 @@ def set_name(session_id, name, cfg=None, proc="/proc"):
 
     def remember(sessions):
         sessions[session_id] = {"name": name, "last_used": int(time.time()), "assigned": True}
+        if rec and registry.is_live(rec, proc):
+            # Keep which process it is, or a /clear before the hook next runs
+            # finds nothing to carry.
+            sessions[session_id]["pid"] = rec["pid"]
+            sessions[session_id]["procStart"] = str(rec["procStart"])
+            claim(sessions, session_id, rec["pid"], rec["procStart"], cfg)
     _locked(cfg, remember)
 
     if rec and registry.is_live(rec, proc):
@@ -142,6 +148,69 @@ def mark_told(session_id, name, cfg=None):
             return False
         entry["told"] = name
     _locked(cfg, mark)
+
+
+def carry(session_id, rec, cfg=None):
+    """Keep a session's name across a change of session id.
+
+    `/clear` gives the running process a new id (measured on Claude Code
+    2.1.326); the peer file is rewritten in place and an assigned name is put
+    back to a derived label. What identifies the conversation across it is the
+    process: its pid and start time. The start time is what makes it safe, as
+    the kernel reuses pids.
+
+    Every call stamps this process onto the session's entry. When the id has
+    no entry yet, the entry of the same process under an earlier id is copied
+    to it. The earlier entry stays: a resume of that id still gets its name.
+    """
+    pid, start = rec.get("pid"), str(rec.get("procStart") or "")
+    if not session_id or not pid or not start:
+        return
+    _locked(cfg, lambda sessions: claim(sessions, session_id, pid, start, cfg))
+
+
+def claim(sessions, session_id, pid, start, cfg=None):
+    """Make `session_id` the owner of this process in `sessions`, in place.
+
+    Returns False when nothing changed. A process belongs to its newest id
+    alone: every other entry loses the stamp, so a later clear starts from this
+    entry, a tie between ids cannot happen, and `forget` on this id is not
+    undone by an older one. The picker calls this under its own lock.
+    """
+    start = str(start)
+    live = registry.by_pid(pid, cfg)
+    if live is not None and live.get("sessionId") != session_id:
+        return False        # a late caller for an id the process has left
+    entry = sessions.get(session_id)
+    changed = False
+    stale = isinstance(entry, dict) and "pid" in entry and (
+        entry.get("pid") != pid or entry.get("procStart") != start)
+    if stale:
+        # A resume: the same id in a new process. The stamp names the exited one.
+        entry["pid"], entry["procStart"] = pid, start
+        changed = True
+    elif not isinstance(entry, dict) or "pid" not in entry:
+        # No entry, or one made without knowing the process: this id has not
+        # claimed it yet, so the earlier id's entry is its own.
+        prior = [(sid, e) for sid, e in sessions.items()
+                 if sid != session_id and isinstance(e, dict) and e.get("name")
+                 and e.get("pid") == pid and e.get("procStart") == start]
+        if prior:
+            old_id, old = prior[0]
+            entry = sessions[session_id] = {k: old[k] for k in
+                                            ("name", "assigned", "told") if k in old}
+            entry["from"] = old_id       # its reservations are this session's too
+            entry["last_used"] = int(time.time())
+        elif not isinstance(entry, dict):
+            return False
+        entry["pid"], entry["procStart"] = pid, start
+        changed = True
+    for sid, e in sessions.items():
+        if sid != session_id and isinstance(e, dict) and e.get("pid") == pid \
+                and e.get("procStart") == start:
+            del e["pid"], e["procStart"]
+            changed = True
+    return changed
 
 
 def forget(session_id, cfg=None):

@@ -173,7 +173,8 @@ def adopt(path, rec):
     # renders constantly, and without them every render picks again from scratch
     # -- which is how a session ends up answering to a different name each time.
     env = dict(os.environ, CAN_CWD=rec.get("cwd") or os.getcwd(),
-               CAN_SESSION=rec.get("sessionId") or "")
+               CAN_SESSION=rec.get("sessionId") or "",
+               CAN_PID=str(rec.get("pid") or ""), CAN_PROCSTART=str(rec.get("procStart") or ""))
     try:
         chosen = subprocess.run(
             [sys.executable, str(Path(__file__).resolve().parent / "pick_name.py")],

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **A session keeps its name across `/clear`** (#5): `/clear` gives the running process a new
+  session id and Claude Code puts an assigned name back to a derived label. The hook now carries
+  the name over when the same process (pid and start time) turns up under a new id.
 - **`adopt_all.py` no longer renames a resident (#17)**: a live session the
   picker named off-roster, such as one started with `CAN_NAME=James`, is ours
   and is left alone.
