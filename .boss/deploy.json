@@ -1,0 +1,1 @@
+{"version": 1, "non_deploying": ["main"], "test_paths": ["tests/*"], "required_checks": ["ubuntu-latest py3.11", "ubuntu-latest py3.13"]}
