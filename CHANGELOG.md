@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Shorter texts for agents**: the context a session receives at start is 50
+- **Shorter texts for agents**: the context a session receives at start is 51
   tokens instead of 75 (187 characters instead of 314, `cl100k_base`), with the
   same name, address and reply rule. The `agent-names` skill is rewritten against
   the code as it is now: one section less on what earns a name, the project and

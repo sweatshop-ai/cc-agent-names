@@ -103,19 +103,19 @@ anything.
 ## Sessions the hook did not reach
 
 A session started before the plugin was installed keeps its machine name and
-stays addressable by it. Name every running session now:
+stays addressable by it. When the user asks to name the running sessions, and
+only then, run:
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/adopt_all.py"
 ```
 
-Names set with `/rename` (`nameSource: "user"`) are never overwritten, and
-neither is a name given from outside with `agent-name set`.
+Names set with `/rename` (`nameSource: "user"`) are never overwritten.
 
 ## Where names come from
 
 A name stays with a project or a work area, or is fixed by `CAN_NAME` in a
 resident's environment. The files are in `~/.claude/agent-names/` (`names.txt`,
-`areas.json`, `blocklist.txt`). For how names are handed out, how to change the
-roster, and what a blocked or invalid name does, read the README sections "Names
-stay with a project", "Names per work area" and "Customising".
+`areas.json`, `blocklist.txt`). For how names are handed out and what a blocked
+name does, read the README sections "Names stay with a project", "Names per work
+area", "How names are handed out" and "Customising".
