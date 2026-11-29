@@ -1,3 +1,4 @@
 *.bak
 *.tmp
 __pycache__/
+.scratch/
