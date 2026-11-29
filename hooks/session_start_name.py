@@ -170,7 +170,7 @@ def main():
         return                # refused: a blocked or invalid CAN_NAME is not a name
     if assigned and not naming.valid(assigned):
         assigned = None       # stored before names were validated, or by hand
-    if assigned and policy.is_blocked(assigned):
+    if assigned and policy.is_reserved(assigned) and not (fixed and assigned == fixed):
         if rec.get("name") == assigned:
             return        # running on it: left alone, and never told a blocked name
         assigned = None

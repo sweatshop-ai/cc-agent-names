@@ -110,6 +110,12 @@ check("an area roster leaves out a resident's name",
 check("CAN_NAME itself takes a resident's name, with no warning when nobody holds it",
       (lambda r: r.name == "Anna" and r.warnings == ())(d(rpolicy(), snap(), req(fixed="Anna"))))
 
+# a blocked name's suffix is still blocked, with or without residents
+check("a blocked name's suffix is not kept as an own name (the blocklist's base-name rule holds)",
+      d(policy(blocked={"anna"}), snap(entry={"name": "Anna-2", "assigned": True}), req()).name != "Anna-2")
+check("a blocked name's suffix is not restored as the project's name",
+      d(policy(blocked={"anna"}), snap(remembered="Anna-2"), req()).name != "Anna-2")
+
 # -- the clash check also sees a reservation made before the record is written --
 pend = d(policy(), snap(taken={"Anna"}), req(fixed="Anna"))
 check("a resident whose name is only reserved by a starting session gets a warning too",

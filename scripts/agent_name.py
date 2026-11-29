@@ -98,8 +98,10 @@ def get_name(session_id, cfg=None, proc="/proc"):
     entry = memory.load_map(state_dir(cfg) / "sessions.json").get(session_id)
     name = (entry or {}).get("name") or "" if isinstance(entry, dict) else ""
     # The picker will not restore a blocked name, so it is not the name to expect.
-    if name and (not naming.valid(name) or naming.Policy.load(_settings(cfg)).is_reserved(name)):
-        return ""
+    settings = _settings(cfg)
+    if name and (not naming.valid(name)
+                 or (name != settings.name and naming.Policy.load(settings).is_reserved(name))):
+        return ""        # a resident's own remembered name is its to keep
     return name
 
 

@@ -150,15 +150,16 @@ class Settings:
         return Path(self.areas_file or areas.path_of(self.state))
 
 
-def _roster(path):
+def _roster(path, ok=None):
     """The names in a roster file, in order, without comments or repeats."""
+    ok = ok or roster_name
     seen, out = set(), []
     try:
         with Path(path).open(encoding="utf-8") as fh:
             for line in fh:
                 name = line.strip()
                 if (name and not name.startswith("#") and name not in seen
-                        and roster_name(name)):
+                        and ok(name)):
                     seen.add(name)
                     out.append(name)
     except OSError:
@@ -184,7 +185,7 @@ class Policy:
         blocked = blocklist.load(settings.cfg, settings.blocklist_path)
         roster = _roster(settings.roster_path)
         pool = [n for n in roster if not blocklist.is_blocked(n, blocked)]
-        residents = _roster(settings.residents_path)
+        residents = _roster(settings.residents_path, valid)   # no room for a suffix needed
         table = areas.load(settings.areas_path)
         table = {k: dict(a, roster=[n for n in a["roster"] if roster_name(n)])
                  for k, a in table.items()}
@@ -197,8 +198,8 @@ class Policy:
         return (name or "").casefold() in {r.casefold() for r in self.residents}
 
     def is_reserved(self, name):
-        """Blocked, or a resident's name."""
-        return (name or "").casefold() in self.reserved
+        """Blocked (an `Anna` also blocks `Anna-2`), or exactly a resident's name."""
+        return self.is_blocked(name) or self.is_resident(name)
 
     def allowed(self, name):
         """Valid, and not blocked."""

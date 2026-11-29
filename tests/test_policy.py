@@ -94,6 +94,13 @@ with tempfile.TemporaryDirectory() as tmp:
     check("without the file nothing changes",
           naming.Policy.load(state(tmp + "/x")).residents == frozenset())
 
+with tempfile.TemporaryDirectory() as tmp:
+    cfg = state(tmp)
+    long_name = "L" * 31
+    (cfg / "agent-names" / "residents.txt").write_text(long_name + "\n")
+    check("a valid resident name longer than a roster name may be is still reserved",
+          naming.Policy.load(cfg).is_reserved(long_name))
+
 if failures:
     print(f"{len(failures)} failing: " + ", ".join(failures))
     raise SystemExit(1)
