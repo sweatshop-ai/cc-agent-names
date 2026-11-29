@@ -174,6 +174,7 @@ proc, peer = live_peer(c, "4242", "s-live", "Anna", kind="bg")
 fire(c, "s-live", "UserPromptSubmit")
 check("a session already holding a name that is then blocked keeps it",
       json.loads(peer.read_text())["name"] == "Anna", peer.read_text())
+proc.kill()
 c.close()
 
 
