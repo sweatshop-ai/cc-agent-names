@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`registry` has a public process interface**: `process(pid)`, `ancestors(pid)`
+  and `sessions_of(pid)` (every live record under a pid, Claude and Codex). The
+  Codex hook no longer calls the module's private functions, and a test fails if
+  any script does. No behaviour change; existing names keep their signatures.
 - **A running session keeps its name when the blocklist changes (#14)**: a job
   Claude Code relabels after its name was blocked gets that name back instead of
   a new one; blocking an off-roster name set with `agent-name set` no longer

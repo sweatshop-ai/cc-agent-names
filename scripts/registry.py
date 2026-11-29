@@ -29,6 +29,11 @@ Used as a CLI from shell scripts:
     registry.py by-pid PID      the record, or exit 1
     registry.py own             the record of the session this runs under
 
+As a library, besides the lookups above: `process(pid)` and `ancestors(pid)`
+read /proc without a client having to parse it, and `sessions_of(pid)` lists
+every live record under one pid, Claude's `<pid>.json` and Codex's
+`codex-<pid>-<session id>.json` alike.
+
 Vendored into agentview and claude-boss; the master copy is in cc-agent-names.
 """
 import json
@@ -53,6 +58,44 @@ def _stat(pid, proc):
         return text[text.rindex(")") + 2:].split()
     except (OSError, TypeError, ValueError):
         return None
+
+
+def process(pid, proc="/proc"):
+    """What /proc says about a pid, or None when there is no such process.
+
+    A dict with `pid`, `state` (the letter /proc shows: S, R, T, Z...), `ppid`,
+    `start` (the start time, as the string a record keeps in `procStart`) and
+    `tty` (the controlling terminal's device number, 0 for none).
+    """
+    fields = _stat(pid, proc)
+    if not fields or len(fields) < 20:
+        return None
+    try:
+        return {"pid": int(pid), "state": fields[0], "ppid": int(fields[1]),
+                "tty": int(fields[4]), "start": fields[19]}
+    except ValueError:
+        return None
+
+
+def ancestors(pid, proc="/proc"):
+    """The pids above this one, parent first, up to and including pid 1.
+
+    The walk stops at the first pid with no /proc entry, and after 32 steps, so
+    a loop in a fake or damaged tree ends too. Empty when `pid` itself is gone.
+    """
+    found = []
+    info = process(pid, proc)
+    while info and len(found) < 32:
+        parent = info["ppid"]
+        if parent < 1:
+            break
+        info = process(parent, proc)
+        if info is None:
+            break
+        found.append(parent)
+        if parent == 1:
+            break
+    return found
 
 
 def records(cfg=None):
@@ -98,6 +141,26 @@ def by_pid(pid, cfg=None):
     except (TypeError, ValueError):
         return None
     return _read(config_dir(cfg) / "sessions" / f"{pid}.json")
+
+
+def sessions_of(pid, cfg=None, proc="/proc"):
+    """Every live record held by this pid, in file-name order.
+
+    Claude Code's `<pid>.json` and a Codex hook's `codex-<pid>-<sid>.json` both
+    count, so a caller that finds two says so instead of choosing one.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return []
+    sessions = config_dir(cfg) / "sessions"
+    paths = [sessions / f"{pid}.json"] + sorted(sessions.glob(f"codex-{pid}-*.json"))
+    found = []
+    for path in paths:
+        rec = _read(path)
+        if rec is not None and is_live(rec, proc):
+            found.append(rec)
+    return found
 
 
 def by_sid(session_id, cfg=None, proc="/proc"):

@@ -183,6 +183,78 @@ finally:
 w.close()
 
 
+# --- the process interface ------------------------------------------------------
+
+w = World()
+w.process(100, start=5000, state="T", tty=PTS, ppid=50)
+info = registry.process(100, proc=w.proc)
+check("process() reports state, parent, start time and terminal",
+      info == {"pid": 100, "state": "T", "ppid": 50, "tty": PTS, "start": "5000"}, repr(info))
+check("process() answers None for a pid with no /proc entry, or a garbled pid",
+      registry.process(999, proc=w.proc) is None and registry.process("x", proc=w.proc) is None)
+(w.proc / "300").mkdir()
+(w.proc / "300" / "stat").write_text("300 (short) S 1 0\n")
+check("process() answers None for a stat line too short to hold a start time",
+      registry.process(300, proc=w.proc) is None)
+w.close()
+
+w = World()
+w.process(1, ppid=0)
+w.process(10, ppid=1)
+w.process(20, ppid=10)
+w.process(30, ppid=20)
+check("ancestors() lists the parents, nearest first, ending at pid 1",
+      registry.ancestors(30, proc=w.proc) == [20, 10, 1], repr(registry.ancestors(30, proc=w.proc)))
+check("ancestors() of pid 1 and of a pid that is gone are empty",
+      registry.ancestors(1, proc=w.proc) == [] and registry.ancestors(77, proc=w.proc) == [])
+w.process(40, ppid=99)                                    # the parent has no /proc entry
+check("ancestors() stops at a parent that is gone",
+      registry.ancestors(40, proc=w.proc) == [], repr(registry.ancestors(40, proc=w.proc)))
+w.process(50, ppid=60)
+w.process(60, ppid=50)                                    # a loop
+check("ancestors() ends on a loop",
+      len(registry.ancestors(50, proc=w.proc)) == 32)
+w.close()
+
+w = World()
+w.process(100, start=5000)
+w.peer(100, "s-claude", start=5000)
+codex = {"pid": 100, "procStart": "5000", "sessionId": "s-codex", "cwd": "/tmp/p",
+         "name": "Cora", "kind": "codex", "entrypoint": "codex"}
+(w.cfg / "sessions" / "codex-100-s-codex.json").write_text(json.dumps(codex))
+(w.cfg / "sessions" / "codex-1000-s-other.json").write_text(json.dumps(dict(codex, pid=1000)))
+found = registry.sessions_of(100, cfg=w.cfg, proc=w.proc)
+check("sessions_of() returns the Claude record and the Codex record under one pid, and no other pid's",
+      [r["sessionId"] for r in found] == ["s-claude", "s-codex"], repr(found))
+w.process(200, start=1)
+w.peer(200, "s-stale", start=5000)                        # pid reused: not live
+check("sessions_of() leaves out a record that is not live",
+      registry.sessions_of(200, cfg=w.cfg, proc=w.proc) == [])
+check("sessions_of() answers an empty list for a pid with no record or a garbled pid",
+      registry.sessions_of(555, cfg=w.cfg, proc=w.proc) == []
+      and registry.sessions_of("x", cfg=w.cfg, proc=w.proc) == [])
+w.close()
+
+# --- no client reaches into the module ----------------------------------------------
+
+import re  # noqa: E402
+
+private_use = []
+for path in sorted(ROOT.rglob("*")):
+    rel = path.relative_to(ROOT)
+    if (path.suffix not in (".py", ".sh", "") or not path.is_file() or rel.parts[0] in (".git", "tests")
+            or path.name == "registry.py"):
+        continue
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        continue
+    if re.search(r"\bregistry\._\w|from\s+registry\s+import[^\n]*\b_\w", text):
+        private_use.append(str(rel))
+check("no script outside registry.py uses a private name of registry",
+      not private_use, repr(private_use))
+
+
 print()
 if failures:
     print(f"{len(failures)} failing: " + ", ".join(failures))
