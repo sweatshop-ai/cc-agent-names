@@ -81,6 +81,16 @@ def set_name(session_id, name, cfg=None, proc="/proc"):
     return name
 
 
+def _settings(cfg=None):
+    """The environment's files (`CAN_BLOCKLIST`, `CAN_AREAS`), as the picker reads them."""
+    return naming.Settings.from_env(cfg=registry.config_dir(cfg))
+
+
+def _is_blocked(name, cfg=None):
+    settings = _settings(cfg)
+    return blocklist.is_blocked(name, blocklist.load(settings.cfg, settings.blocklist_path))
+
+
 def get_name(session_id, cfg=None, proc="/proc"):
     rec = registry.by_sid(session_id, cfg, proc)
     if rec and registry.is_live(rec, proc) and rec.get("name"):
@@ -88,7 +98,7 @@ def get_name(session_id, cfg=None, proc="/proc"):
     entry = memory.load_map(state_dir(cfg) / "sessions.json").get(session_id)
     name = (entry or {}).get("name") or "" if isinstance(entry, dict) else ""
     # The picker will not restore a blocked name, so it is not the name to expect.
-    if name and blocklist.is_blocked(name, blocklist.load(registry.config_dir(cfg))):
+    if name and (not naming.valid(name) or _is_blocked(name, cfg)):
         return ""
     return name
 
@@ -102,7 +112,7 @@ def propose_areas(cfg=None):
     path = state_dir(cfg) / "projects.json"
     projects = memory.load_map(path)
     proposed, covered = areas.propose(projects)
-    target = areas.path_of(state_dir(cfg))
+    target = _settings(cfg).areas_path
     note = (f"Proposed from {len(projects)} entries in {path}: {len(proposed)} areas, "
             f"covering {covered} checkouts; every other path stays named per project. "
             f"Review it, then save it as {target}.")
@@ -117,9 +127,9 @@ def main(argv):
             print(f"agent-name: {name!r} is not a valid name (a letter, then letters, "
                   f"digits, _ or -, at most {naming.MAX_NAME} characters)", file=sys.stderr)
             return 1
-        if blocklist.is_blocked(name, blocklist.load(registry.config_dir())):
+        if _is_blocked(name):
             print(f"agent-name: {name} is on the blocklist "
-                  f"({blocklist.path_of(registry.config_dir())})", file=sys.stderr)
+                  f"({_settings().blocklist_path})", file=sys.stderr)
             return 1
         print(set_name(args[0], name))
         return 0

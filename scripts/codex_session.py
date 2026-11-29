@@ -41,7 +41,7 @@ def pick(sid, cwd):
     settings = dataclasses.replace(naming.Settings.from_env(cfg=CFG), name="", lock_timeout=20.0)
     try:
         out = pick_name.pick(pick_name.Request(cwd=cwd, session_id=sid), settings).name
-    except pick_name.Busy:
+    except Exception:                    # Busy, or a state file the picker cannot read
         out = ""
     if not out:
         raise RuntimeError("No agent name could be picked (is the name pool empty?)")

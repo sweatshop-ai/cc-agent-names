@@ -33,6 +33,7 @@ import registry
 # the name is taken, so the reservation is redundant. Holding one for longer just
 # means a session that exits soon after starting keeps its project's name locked
 # out of the next launch.
+RELEASE_TIMEOUT = 5.0     # seconds a release waits for the lock; the reservation expires anyway
 RESERVE_TTL = 30
 
 # A session id never comes back once its session is gone for good, so the memory
@@ -279,7 +280,7 @@ def release(name, cfg=None):
     chooses before Claude exists, so it has to fall back on RESERVE_TTL.
     """
     try:
-        with locked(cfg) as m:
+        with locked(cfg, RELEASE_TIMEOUT) as m:
             if name not in m.held:
                 return
             m.held.pop(name, None)

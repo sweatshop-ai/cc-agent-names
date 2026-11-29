@@ -111,6 +111,18 @@ rc, stdout, name = run_hook({})
 check("and the same session is named once the picker works",
       rc == 0 and name in ("Anna", "Bea", "Cleo"), f"{rc} {name!r}")
 
+# agent-name honours CAN_BLOCKLIST, as the picker does
+with tempfile.TemporaryDirectory() as tmp:
+    cfg = Path(tmp) / "cfg"
+    (cfg / "agent-names").mkdir(parents=True)
+    other = Path(tmp) / "elsewhere.txt"
+    other.write_text("Bea\n")
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=str(cfg), HOME=tmp, CAN_BLOCKLIST=str(other))
+    out = subprocess.run([sys.executable, str(ROOT / "scripts" / "agent_name.py"), "set", "s-x", "Bea"],
+                         capture_output=True, text=True, timeout=30, env=env)
+    check("agent-name set refuses a name on the blocklist CAN_BLOCKLIST names",
+          out.returncode == 1 and "blocklist" in out.stderr, f"{out.returncode} {out.stderr!r}")
+
 if failures:
     print(f"\n{len(failures)} failing")
     sys.exit(1)

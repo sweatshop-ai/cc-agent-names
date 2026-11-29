@@ -223,7 +223,10 @@ def session_name(data):
     if not rec:
         return ""
     if rec.get("nameSource") in naming.MACHINE_SOURCES:
-        return adopt(path, rec)
+        try:
+            return adopt(path, rec)
+        except Exception:      # an unreadable roster or state file must not hide the status line
+            return ""
     found = rec.get("name") or ""
     # Don't echo the conversation title back at the user.
     return "" if found == data.get("session_name") else found
