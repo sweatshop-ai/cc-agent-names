@@ -69,29 +69,16 @@ with tempfile.TemporaryDirectory() as tmp:
     check("without a blocklist or areas file nothing is blocked and no area exists",
           p.blocked == set() and p.areas == {} and p.allowed("Anna"))
 
-# --- the hook and adopt_all now agree with the picker on what is "ours" ------------
+# --- the hook and adopt_all ask the policy, not a roster of their own ---------
 
-HOOK = ROOT / "hooks" / "session_start_name.py"
-ADOPT = ROOT / "scripts" / "adopt_all.py"
+sys.path.insert(0, str(ROOT / "hooks"))
+import session_start_name  # noqa: E402
 
-with tempfile.TemporaryDirectory() as tmp:
-    cfg = state(tmp, names="Anna\nBea\nCleo\n", blocked="Anna\n")
-    proc = subprocess.Popen(["sleep", "120"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        stat = Path(f"/proc/{proc.pid}/stat").read_text()
-        peer = cfg / "sessions" / f"{proc.pid}.json"
-        peer.write_text(json.dumps({
-            "pid": proc.pid, "sessionId": "s-job", "cwd": "/tmp/proj", "kind": "bg",
-            "name": "Anna", "procStart": stat[stat.rindex(")") + 2:].split()[19]}))
-        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(cfg), HOME=tmp)
-        out = subprocess.run([sys.executable, str(ADOPT)], env=env, capture_output=True,
-                             text=True, timeout=60)
-        now = json.loads(peer.read_text())["name"]
-        check("adopt_all no longer counts a blocked roster name as ours: a job labelled with it is named",
-              now in ("Bea", "Cleo"), f"{now!r} {out.stdout!r} {out.stderr!r}")
-    finally:
-        proc.kill()
-        proc.wait()
+check("the hook no longer builds a roster of its own",
+      not hasattr(session_start_name, "roster") and session_start_name.naming is naming)
+src = (ROOT / "scripts" / "adopt_all.py").read_text()
+check("adopt_all no longer builds a roster of its own",
+      "def roster" not in src and "def ours" not in src and "naming.Policy.load" in src)
 
 print()
 if failures:

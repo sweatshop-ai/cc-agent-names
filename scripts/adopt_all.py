@@ -34,11 +34,11 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agent_name  # noqa: E402
 import naming  # noqa: E402
 import registry  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-MACHINE_NAMED = ("derived", "auto", "collision")
 NAMED_KINDS = ("interactive", "bg")
 
 cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
@@ -51,7 +51,7 @@ elif _args not in ([], ["--dry-run"]):
     sys.exit("usage: adopt_all.py [--dry-run | --plan ID]")
 
 
-def pick(cwd, session_id="", rec=None):
+def pick(cwd, session_id="", rec=None, running=False):
     """Choose a name for a session, keyed to the directory that session is in.
 
     Not to ours: adopting a batch of sessions from one terminal must still give
@@ -68,6 +68,8 @@ def pick(cwd, session_id="", rec=None):
                CAN_SEED=session_id or cwd or "")
     # CAN_NAME belongs to the shell this runs from, not to the sessions it adopts.
     env.pop("CAN_NAME", None)
+    if running:
+        env["CAN_RUNNING"] = "1"      # this process already holds a name: keep it
     try:
         out = subprocess.run([sys.executable, str(HERE / "pick_name.py")], env=env,
                              capture_output=True, text=True, timeout=8)
@@ -86,18 +88,18 @@ def remembered(session_id):
     return entry.get("name") if isinstance(entry, dict) else None
 
 
-def is_ours(rec, policy):
-    """Whether the plugin handed this session the name it carries.
+def settled(rec, policy, running):
+    """Whether this session keeps the name it carries.
 
     The very name the picker recorded for this session, whatever Claude Code
     calls its source: that is how a resident started with CAN_NAME (James, on
     no roster) is told from a session that merely carries a stranger's name.
-    Otherwise a roster name, or one suffixed off it, unless Claude Code derived it.
+    Otherwise `naming.needs_name` decides, as for the hook and the status line.
     """
     name = rec.get("name")
     if name and remembered(rec.get("sessionId")) == name:
         return True
-    return rec.get("nameSource") not in MACHINE_NAMED and policy.ours(name)
+    return not naming.needs_name(rec, policy, running=running)
 
 
 def copy_state(src, dst):
@@ -207,17 +209,15 @@ def adopt(dry=False, quiet=False):
         path = Path(rec["path"])
         if rec.get("kind") not in NAMED_KINDS:
             continue
-        # A background job carries a label with no nameSource, so roster
-        # membership is the only signal that the name is already ours.
-        if is_ours(rec, policy):
-            skipped += 1
-            continue
-        if rec.get("nameSource") == "user":
+        # Read before the pick restamps the entry: /clear is the same process.
+        running = agent_name.ran_as(rec, cfg)
+        if settled(rec, policy, running):
             skipped += 1
             continue
 
         old = rec.get("name") or "?"
-        new = pick(rec.get("cwd") or "", rec.get("sessionId") or "", rec)
+        extra = {"running": True} if running else {}
+        new = pick(rec.get("cwd") or "", rec.get("sessionId") or "", rec, **extra)
         if not new:
             continue
 

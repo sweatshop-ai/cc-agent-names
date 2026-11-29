@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agent_name  # noqa: E402
+import naming  # noqa: E402
 import registry  # noqa: E402
 
 NBSP = " "
@@ -168,7 +169,9 @@ def adopt(path, rec):
     Only `derived`/`auto`/`collision` names are replaced. A name you set with
     /rename reports `nameSource: "user"` and is never touched.
     """
-    if rec.get("nameSource") not in ("derived", "auto", "collision"):
+    policy = naming.Policy.load(config_dir())
+    running = agent_name.ran_as(rec)
+    if not naming.needs_name(rec, policy, running=running):
         return ""
     # The session's own directory and id, not this process's: the statusline
     # renders constantly, and without them every render picks again from scratch
@@ -176,7 +179,7 @@ def adopt(path, rec):
     env = dict(os.environ, CAN_CWD=rec.get("cwd") or os.getcwd(),
                CAN_SESSION=rec.get("sessionId") or "",
                CAN_PID=str(rec.get("pid") or ""), CAN_PROCSTART=str(rec.get("procStart") or ""))
-    if agent_name.ran_as(rec):
+    if running:
         env["CAN_RUNNING"] = "1"       # this process already holds a name: keep it
     try:
         chosen = subprocess.run(
@@ -191,7 +194,7 @@ def adopt(path, rec):
         # Re-read: Claude may have rewritten status since we looked.
         with path.open(encoding="utf-8") as fh:
             fresh = json.load(fh)
-        if fresh.get("nameSource") not in ("derived", "auto", "collision"):
+        if not naming.needs_name(fresh, policy, running=running):
             return fresh.get("name") or ""
         fresh["name"] = chosen
         fresh.pop("nameSource", None)
@@ -220,7 +223,7 @@ def session_name(data):
     path, rec = peer_record(data.get("session_id"))
     if not rec:
         return ""
-    if rec.get("nameSource") in ("derived", "auto", "collision"):
+    if rec.get("nameSource") in naming.MACHINE_SOURCES:
         return adopt(path, rec)
     found = rec.get("name") or ""
     # Don't echo the conversation title back at the user.

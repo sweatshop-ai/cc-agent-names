@@ -43,6 +43,43 @@ def valid(name):
     return name[0].isalpha() and all(c.isalpha() or c.isdecimal() or c in "_-" for c in name)
 
 
+# What Claude Code calls a session it named itself. A background job carries no
+# nameSource at all: for it the test is that its label is not one of ours.
+MACHINE_SOURCES = ("derived", "auto", "collision")
+
+
+def needs_name(rec, policy, assigned="", fixed="", running=False):
+    """Whether the name in this peer record is Claude Code's, not a person's.
+
+    The one place the rule is decided; the hook, the status line and `adopt_all`
+    ask it and nobody else reads `nameSource`.
+
+    - A name set with /rename (`nameSource: "user"`) is never touched.
+    - `fixed` (CAN_NAME) and `assigned` (given from outside) are what the session
+      is called: any other name gives way.
+    - A name on the blocklist that the session already holds is kept: an
+      established name (not a machine label) is left alone, and so is any name
+      held by a process we already named (`running`: /clear changes the id, not
+      the process). The blocklist outranks a name only when a session needs one.
+    - Otherwise a machine label gives way, and so does any name that is not ours
+      (a suffix such as `Leila-2` is ours when its base is).
+    """
+    source = rec.get("nameSource")
+    if source == "user":
+        return False
+    name = rec.get("name") or ""
+    if fixed:
+        return name != fixed
+    if assigned:
+        return name != assigned
+    machine = source in MACHINE_SOURCES
+    if name and policy.is_blocked(name) and (running or not machine):
+        return False
+    if machine:
+        return True
+    return not policy.ours(name)
+
+
 def roster_name(name):
     """A name a roster may hold: valid, with room left for an overflow suffix."""
     return valid(name) and len(name) <= MAX_ROSTER_NAME

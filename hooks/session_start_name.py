@@ -40,7 +40,6 @@ WAIT_STEP = 0.1
 
 # Names Claude Code assigned itself. Anything else -- including a name you set
 # with /rename, which reports "user" -- is left alone.
-MACHINE = ("derived", "auto", "collision")
 
 # Interactive sessions and background jobs. Both are long-lived, both are
 # addressed by name in ListAgents, and a job's auto label is worse than a name:
@@ -97,37 +96,12 @@ def release(name):
         pass
 
 
-def replaceable(rec, policy, assigned=None, fixed=""):
-    """True when this session's current name is Claude Code's, not a person's.
-
-    Two shapes of machine name exist. An interactive session carries
-    nameSource "derived"; a background job carries a label with no nameSource
-    at all, so the only way to recognise it is that it is not a name from our
-    roster. A name set with /rename reports "user" and is never touched.
-    """
-    source = rec.get("nameSource")
-    if source == "user":
-        return False
-    if fixed:
-        return rec.get("name") != fixed   # CAN_NAME: any other name gives way
-    if assigned:
-        # Given to it by the boss or a restore, on purpose: any other name that
-        # is not the person's gives way, a roster name the shell wrapper chose
-        # included. If another live session holds it the picker names this one
-        # otherwise and drops the assignment, so this cannot repeat.
-        return rec.get("name") != assigned
-    if source in MACHINE:
-        return True
-    # A suffix (`Leila-2`) is ours when its base is: more sessions than names.
-    return not policy.ours(rec.get("name"))
-
-
-def write_name(path, name, policy, fixed="", assigned=None):
+def write_name(path, name, policy, fixed="", assigned=None, running=False):
     """Replace the name in place, atomically -- never a half-written peer file."""
     try:
         with path.open(encoding="utf-8") as fh:
             fresh = json.load(fh)
-        if not replaceable(fresh, policy, assigned, fixed):
+        if not naming.needs_name(fresh, policy, assigned, fixed, running):
             return False          # someone named it while we were choosing
         fresh["name"] = name
         fresh.pop("nameSource", None)
@@ -204,11 +178,7 @@ def main():
         if rec.get("name") == assigned:
             return        # running on it: left alone, and never told a blocked name
         assigned = None
-    if (not fixed and not assigned and rec.get("name")
-            and rec.get("nameSource") not in MACHINE
-            and blocklist.is_blocked(rec["name"], blocked)):
-        return                # running on a name since blocked: left alone, not announced
-    if not replaceable(rec, policy, assigned, fixed):
+    if not naming.needs_name(rec, policy, assigned, fixed, same_process):
         # Already named -- by /rename, by us on an earlier start, by us on an
         # earlier prompt, or from outside with `agent-name set`. Tell the session
         # what it is called at its start; repeating it on every prompt would be
@@ -231,7 +201,7 @@ def main():
                 running=same_process)
     if not name:
         return
-    if write_name(path, name, policy, fixed, assigned):
+    if write_name(path, name, policy, fixed, assigned, same_process):
         # The peer file now says the name is taken, so the reservation that
         # covered the gap has nothing left to cover. Dropping it here is what
         # keeps a short-lived session from locking its project out of its own
