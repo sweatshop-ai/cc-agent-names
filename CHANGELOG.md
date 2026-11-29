@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### 0.9.0: names you never want handed out
+
+- **`~/.claude/agent-names/blocklist.txt`.** One name per line, same syntax as
+  `names.txt`, case-insensitive. It is subtracted from the active pool, bundled
+  or your own, so a colleague's first name stays out without copying the whole
+  roster into your own `names.txt` and losing every name added by upgrades.
+- Blocking `Anna` also blocks `Anna-2`, the overflow name.
+- A work area's roster skips a blocked name, and a blocked name never joins a
+  roster. `CAN_NAME` set to a blocked name is refused: nothing is handed out.
+- A project's remembered name, or a session's own (assigned or picked), that is
+  now blocked is not handed back; the next pick chooses another.
+- `agent-name set` refuses a blocked name: exit 1, nothing remembered.
+- A running session keeps its name until it ends.
+
+### Also
+
 - **Codex sessions get a name from the shared registry**: `scripts/codex_session.py`
   reserves one on `SessionStart` and releases it on `SessionEnd`; a bad session id or
   a missing Codex process is a one-line error. See "Codex sessions" in the README.
