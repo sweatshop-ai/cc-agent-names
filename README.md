@@ -106,25 +106,25 @@ should keep working on the same client or repo family, give it an area in
 
 ```json
 {"areas": {
-  "thinkingtoo/klium": {"paths": ["~/Projects/thinkingtoo*/clients/klium"],
-                        "roster": ["Dmitri", "Leila", "Tomas"]},
-  "thinkingtoo":       {"paths": ["~/Projects/thinkingtoo", "~/Projects/thinkingtoo-*"],
-                        "roster": ["Amir", "Yuki"]}
+  "acme/bolt": {"paths": ["~/Projects/acme*/clients/bolt"],
+                "roster": ["Dmitri", "Leila", "Tomas"]},
+  "acme":      {"paths": ["~/Projects/acme", "~/Projects/acme-*"],
+                "roster": ["Amir", "Yuki"]}
 }}
 ```
 
 A session whose directory a glob covers, or lies anywhere under one, belongs to
 the area. Globs match one path component at a time (`*` never crosses a `/`),
 and when several areas match, the deepest glob wins: above, a session in
-`thinkingtoo-wt-bf/clients/klium` is Klium's, one in `thinkingtoo-wt-bf/docs`
+`acme-wt-bf/clients/bolt` is Bolt's, one in `acme-wt-bf/docs`
 the family's.
 
 ```
-thinkingtoo/clients/klium             →  Dmitri
-thinkingtoo-wt-chiara/clients/klium   →  Leila   (Dmitri is running)
-thinkingtoo-wt-bf/clients/klium       →  Tomas
-a fourth, all three running           →  Hassan, who joins Klium's roster for good
-the next day, first session           →  Dmitri
+acme/clients/bolt             →  Dmitri
+acme-wt-chiara/clients/bolt   →  Leila   (Dmitri is running)
+acme-wt-bf/clients/bolt       →  Tomas
+a fourth, all three running   →  Hassan, who joins Bolt's roster for good
+the next day, first session   →  Dmitri
 ```
 
 The first free name of the roster goes to the next session. A spent roster
