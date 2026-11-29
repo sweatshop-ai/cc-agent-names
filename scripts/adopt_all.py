@@ -13,8 +13,8 @@ for "already ours" is membership of the roster rather than that field.
 `--dry-run` is a real run on a throwaway copy of the peer files and the
 plugin's state, so its preview is what a real run would do -- names an earlier
 rename frees, a roster an earlier one grows -- and nothing of yours is written.
-Every pick is seeded with its session's id, so the same state gives the same
-names whichever run asks.
+Every pick is seeded (one `Settings`, one seed, for the preview and the run), so
+the same state gives the same names whichever run asks.
 
 The preview ends with a plan id, a fingerprint of the renames it shows. Give it
 back (`--plan ID`) and the real run first rehearses on a copy and refuses, with
@@ -23,26 +23,29 @@ now rename something else. Without `--plan` the real run does whatever the state
 is when it runs.
 """
 import contextlib
+import dataclasses
 import hashlib
 import json
 import os
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import areas  # noqa: E402
+import memory  # noqa: E402
+import naming  # noqa: E402
+import pick_name  # noqa: E402
 import registry  # noqa: E402
-from pick_name import base_name  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-MACHINE_NAMED = ("derived", "auto", "collision")
 NAMED_KINDS = ("interactive", "bg")
 
-cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
+# One Settings for the preview and the run: the seed is what makes them agree.
+# CAN_NAME belongs to the shell this runs from, not to the sessions it adopts.
+settings = dataclasses.replace(naming.Settings.from_env(), name="", seed="adopt-all")
+cfg = settings.cfg
 dry_run = "--dry-run" in sys.argv
 plan_id = None
 _args = sys.argv[1:]
@@ -52,7 +55,7 @@ elif _args not in ([], ["--dry-run"]):
     sys.exit("usage: adopt_all.py [--dry-run | --plan ID]")
 
 
-def pick(cwd, session_id="", rec=None):
+def pick(cwd, session_id="", rec=None, running=False):
     """Choose a name for a session, keyed to the directory that session is in.
 
     Not to ours: adopting a batch of sessions from one terminal must still give
@@ -63,61 +66,28 @@ def pick(cwd, session_id="", rec=None):
     Keyed to its id too, so a session adopted here answers to the same name
     afterwards rather than being re-picked the next time Claude Code relabels it.
     """
-    env = dict(os.environ, CAN_CWD=cwd or os.getcwd(), CAN_SESSION=session_id,
-               CAN_PID=str((rec or {}).get("pid") or ""),
-               CAN_PROCSTART=str((rec or {}).get("procStart") or ""),
-               CAN_SEED=session_id or cwd or "")
-    # CAN_NAME belongs to the shell this runs from, not to the sessions it adopts.
-    env.pop("CAN_NAME", None)
+    request = pick_name.Request(
+        cwd=cwd or os.getcwd(), session_id=session_id,
+        pid=str((rec or {}).get("pid") or ""), procstart=str((rec or {}).get("procStart") or ""),
+        running=running)    # running: this process already holds a name, keep it
     try:
-        out = subprocess.run([sys.executable, str(HERE / "pick_name.py")], env=env,
-                             capture_output=True, text=True, timeout=8)
-    except (OSError, subprocess.SubprocessError):
+        return pick_name.pick(request, settings).name
+    except Exception:       # Busy, or anything else: no name, the session keeps its own
         return ""
-    return out.stdout.strip()
 
 
-def roster():
-    """The names this plugin hands out: the files pick_name.py reads, areas included."""
-    override = cfg / "agent-names" / "names.txt"
-    path = override if override.is_file() else (HERE.parent / "data" / "names.txt")
-    in_areas = areas.names_in(cfg / "agent-names")
-    try:
-        with path.open(encoding="utf-8") as fh:
-            return in_areas | {ln.strip() for ln in fh if ln.strip() and not ln.startswith("#")}
-    except OSError:
-        return in_areas
-
-
-def ours(name, pool):
-    """Whether the plugin handed this name out: a roster name, or one suffixed
-    off it (`Anna-2`) when the roster was spent."""
-    name = name or ""
-    return name in pool or base_name(name) in pool
-
-
-def remembered(session_id):
-    """The name the picker last gave this session, or None (sessions.json)."""
-    try:
-        with (cfg / "agent-names" / "sessions.json").open(encoding="utf-8") as fh:
-            entry = json.load(fh).get(session_id)
-    except (OSError, ValueError, AttributeError):
-        return None
-    return entry.get("name") if isinstance(entry, dict) else None
-
-
-def is_ours(rec, pool):
-    """Whether the plugin handed this session the name it carries.
+def settled(rec, policy, running):
+    """Whether this session keeps the name it carries.
 
     The very name the picker recorded for this session, whatever Claude Code
     calls its source: that is how a resident started with CAN_NAME (James, on
     no roster) is told from a session that merely carries a stranger's name.
-    Otherwise a roster name, or one suffixed off it, unless Claude Code derived it.
+    Otherwise `naming.needs_name` decides, as for the hook and the status line.
     """
     name = rec.get("name")
-    if name and remembered(rec.get("sessionId")) == name:
+    if name and memory.remembered(rec.get("sessionId"), cfg) == name:
         return True
-    return rec.get("nameSource") not in MACHINE_NAMED and ours(name, pool)
+    return not naming.needs_name(rec, policy, running=running)
 
 
 def copy_state(src, dst):
@@ -145,45 +115,40 @@ def copy_state(src, dst):
 
 
 def sandbox(tmp):
-    """Point this run, and the pickers it starts, at a copy of the state in tmp.
+    """Point this run, and its picks, at a copy of the state in tmp.
 
     The plugin's vendored packages and cache are no state, may hold dangling
     symlinks, and are left out. A symlink in the state is copied as the file it
     points to, never as a link: the pickers write into the copy, and a link
     would carry that write out to the real roster or another profile.
     """
-    global cfg
+    global cfg, settings
     for sub in ("sessions", "agent-names"):
         if (cfg / sub).is_dir():
             copy_state(cfg / sub, tmp / sub)
     (tmp / "sessions").mkdir(exist_ok=True)
-    areas_file = os.environ.get("CAN_AREAS")
+    areas_file = settings.areas_file
     if areas_file:
         # Always inside the copy, present or not: a file that appears later is
         # not the one a picker should grow.
         if Path(areas_file).is_file():
             shutil.copy(areas_file, tmp / "areas-dry-run.json")
-        os.environ["CAN_AREAS"] = str(tmp / "areas-dry-run.json")
+        areas_file = tmp / "areas-dry-run.json"
     cfg = tmp
-    os.environ["CLAUDE_CONFIG_DIR"] = str(tmp)
+    settings = dataclasses.replace(settings, cfg=tmp, areas_file=areas_file)
 
 
 @contextlib.contextmanager
 def rehearsal():
     """Run inside a throwaway copy of the state; this process's own is restored after."""
-    global cfg
-    saved = (cfg, os.environ.get("CLAUDE_CONFIG_DIR"), os.environ.get("CAN_AREAS"))
+    global cfg, settings
+    saved = (cfg, settings)
     tmp = Path(tempfile.mkdtemp(prefix="agent-names-dry-run-"))
     try:
         sandbox(tmp)
         yield
     finally:
-        cfg = saved[0]
-        for key, value in zip(("CLAUDE_CONFIG_DIR", "CAN_AREAS"), saved[1:]):
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+        cfg, settings = saved
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -218,7 +183,7 @@ def main():
 def adopt(dry=False, quiet=False):
     """Rename every live session that still has a machine name; returns what was
     renamed as (session id, old name, new name)."""
-    pool = roster()
+    policy = naming.Policy.load(settings)
     done = []
     skipped = 0
     # Live sessions only: a peer file its session left behind has nobody to
@@ -227,17 +192,15 @@ def adopt(dry=False, quiet=False):
         path = Path(rec["path"])
         if rec.get("kind") not in NAMED_KINDS:
             continue
-        # A background job carries a label with no nameSource, so roster
-        # membership is the only signal that the name is already ours.
-        if is_ours(rec, pool):
-            skipped += 1
-            continue
-        if rec.get("nameSource") == "user":
+        # Read before the pick restamps the entry: /clear is the same process.
+        running = memory.ran_as(rec, cfg)
+        if settled(rec, policy, running):
             skipped += 1
             continue
 
         old = rec.get("name") or "?"
-        new = pick(rec.get("cwd") or "", rec.get("sessionId") or "", rec)
+        extra = {"running": True} if running else {}
+        new = pick(rec.get("cwd") or "", rec.get("sessionId") or "", rec, **extra)
         if not new:
             continue
 

@@ -23,15 +23,13 @@ call itself when it answers a peer -- the part a peer-file write alone cannot do
 """
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-import agent_name  # noqa: E402
-import areas  # noqa: E402
-import blocklist  # noqa: E402
+import memory  # noqa: E402
+import naming  # noqa: E402
 import registry  # noqa: E402
 
 # Claude Code writes the peer file at startup; the hook can win the race.
@@ -40,7 +38,6 @@ WAIT_STEP = 0.1
 
 # Names Claude Code assigned itself. Anything else -- including a name you set
 # with /rename, which reports "user" -- is left alone.
-MACHINE = ("derived", "auto", "collision")
 
 # Interactive sessions and background jobs. Both are long-lived, both are
 # addressed by name in ListAgents, and a job's auto label is worse than a name:
@@ -50,25 +47,7 @@ MACHINE = ("derived", "auto", "collision")
 NAMED_KINDS = ("interactive", "bg")
 
 HERE = Path(__file__).resolve().parent
-PICK = HERE.parent / "scripts" / "pick_name.py"
 CFG = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
-
-
-def roster():
-    """The names this plugin hands out.
-
-    A job's name has no nameSource to check -- Claude Code writes the label
-    without one -- so membership of the roster is what distinguishes a name we
-    gave from a label we should replace. Names on an area roster count too.
-    """
-    cfg_names = CFG / "agent-names" / "names.txt"
-    path = cfg_names if cfg_names.is_file() else (HERE.parent / "data" / "names.txt")
-    in_areas = areas.names_in(CFG / "agent-names")
-    try:
-        with path.open(encoding="utf-8") as fh:
-            return in_areas | {ln.strip() for ln in fh if ln.strip() and not ln.startswith("#")}
-    except OSError:
-        return in_areas
 
 
 def peer_file(session_id):
@@ -90,63 +69,33 @@ def peer_file(session_id):
         time.sleep(WAIT_STEP)
 
 
-def pick(cwd, session_id, rec=None, running=False):
+def pick(settings, cwd, session_id, rec=None, running=False):
+    """The picker's answer, or an empty Pick: Busy and any failure are no name."""
+    import pick_name      # only a session that needs a name pays for the import
+    rec = rec or {}
     # The session's own directory decides which project's name it inherits; its
     # id decides whether it already has one of its own to go back to.
-    env = dict(os.environ, CAN_CWD=cwd or os.getcwd(), CAN_SESSION=session_id,
-               CAN_PID=str((rec or {}).get("pid") or ""),
-               CAN_PROCSTART=str((rec or {}).get("procStart") or ""))
-    if running:
-        env["CAN_RUNNING"] = "1"      # it already answers to its remembered name
+    request = pick_name.Request(
+        cwd=cwd or os.getcwd(), session_id=session_id, pid=str(rec.get("pid") or ""),
+        procstart=str(rec.get("procStart") or ""),
+        running=running,      # it already answers to its remembered name
+        fixed=settings.name)
     try:
-        out = subprocess.run([sys.executable, str(PICK)], env=env,
-                             capture_output=True, text=True, timeout=8)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return out.stdout.strip()
+        return pick_name.pick(request, settings)
+    except Exception:
+        return pick_name.Pick("")
 
 
 def release(name):
-    try:
-        subprocess.run([sys.executable, str(PICK), "--release", name],
-                       capture_output=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        pass
+    memory.release(name, CFG)
 
 
-def replaceable(rec, pool, assigned=None, fixed=""):
-    """True when this session's current name is Claude Code's, not a person's.
-
-    Two shapes of machine name exist. An interactive session carries
-    nameSource "derived"; a background job carries a label with no nameSource
-    at all, so the only way to recognise it is that it is not a name from our
-    roster. A name set with /rename reports "user" and is never touched.
-    """
-    source = rec.get("nameSource")
-    if source == "user":
-        return False
-    if fixed:
-        return rec.get("name") != fixed   # CAN_NAME: any other name gives way
-    if assigned:
-        # Given to it by the boss or a restore, on purpose: any other name that
-        # is not the person's gives way, a roster name the shell wrapper chose
-        # included. If another live session holds it the picker names this one
-        # otherwise and drops the assignment, so this cannot repeat.
-        return rec.get("name") != assigned
-    if source in MACHINE:
-        return True
-    # A suffix (`Leila-2`) is ours when its base is: more sessions than names.
-    name = rec.get("name") or ""
-    root, _, n = name.rpartition("-")
-    return name not in pool and not (n.isdigit() and root in pool)
-
-
-def write_name(path, name, pool, fixed="", assigned=None):
+def write_name(path, name, policy, fixed="", assigned=None, running=False):
     """Replace the name in place, atomically -- never a half-written peer file."""
     try:
         with path.open(encoding="utf-8") as fh:
             fresh = json.load(fh)
-        if not replaceable(fresh, pool, assigned, fixed):
+        if not naming.needs_name(fresh, policy, assigned, fixed, running):
             return False          # someone named it while we were choosing
         fresh["name"] = name
         fresh.pop("nameSource", None)
@@ -159,20 +108,24 @@ def write_name(path, name, pool, fixed="", assigned=None):
     return True
 
 
-def context(name):
-    return (
+def context(name, warnings=()):
+    text = (
         f"Your name in this session is {name}. Other Claude Code sessions on this "
         f"machine see you as \"{name}\" in ListAgents and reach you with "
         f"SendMessage {{to: \"{name}\"}}. Open a reply to a peer with your own name "
         f"so the conversation is readable. This is an address, not an identity: it "
         f"does not change how you work or who you are."
     )
+    # What the picker had to say: a resident's name that another session holds.
+    return " ".join([text, *warnings])
 
 
-def emit(name, event="SessionStart"):
+def emit(name, event="SessionStart", warnings=()):
+    if not naming.valid(name):
+        return                # a name another tool wrote is not echoed to the model
     json.dump({"hookSpecificOutput": {
         "hookEventName": event,
-        "additionalContext": context(name),
+        "additionalContext": context(name, warnings),
     }}, sys.stdout)
 
 
@@ -202,28 +155,26 @@ def main():
 
     # Whether this very process was already given a name, before carry restamps
     # the entries: /clear changes the id, not the process; a resume is a new one.
-    same_process = agent_name.ran_as(rec, CFG)
+    same_process = memory.ran_as(rec, CFG)
     # A new id on a process we have seen is /clear: the name goes with it.
-    agent_name.carry(session_id, rec, CFG)
+    memory.carry(session_id, rec, CFG)
 
-    pool = roster()
+    settings = naming.Settings.from_env(cfg=CFG)
+    policy = naming.Policy.load(settings)
     # CAN_NAME in the session's environment fixes its name, like an assigned one.
-    fixed = (os.environ.get("CAN_NAME") or "").strip()
-    assigned = agent_name.assigned(session_id, CFG)
+    fixed = settings.name
+    assigned = memory.assigned(session_id, CFG)
     # A blocked CAN_NAME is refused, as the picker refuses it. A blocked assigned
     # name is dropped: the picker names the session otherwise.
-    blocked = blocklist.load(CFG)
-    if fixed and blocklist.is_blocked(fixed, blocked):
-        return
-    if assigned and blocklist.is_blocked(assigned, blocked):
+    if fixed and (policy.is_blocked(fixed) or not naming.valid(fixed)):
+        return                # refused: a blocked or invalid CAN_NAME is not a name
+    if assigned and not naming.valid(assigned):
+        assigned = None       # stored before names were validated, or by hand
+    if assigned and policy.is_blocked(assigned):
         if rec.get("name") == assigned:
             return        # running on it: left alone, and never told a blocked name
         assigned = None
-    if (not fixed and not assigned and rec.get("name")
-            and rec.get("nameSource") not in MACHINE
-            and blocklist.is_blocked(rec["name"], blocked)):
-        return                # running on a name since blocked: left alone, not announced
-    if not replaceable(rec, pool, assigned, fixed):
+    if not naming.needs_name(rec, policy, assigned, fixed, same_process):
         # Already named -- by /rename, by us on an earlier start, by us on an
         # earlier prompt, or from outside with `agent-name set`. Tell the session
         # what it is called at its start; repeating it on every prompt would be
@@ -231,33 +182,34 @@ def main():
         # has not heard yet: the boss names a worker seconds after SessionStart,
         # and a session never told answers peers under a name nobody uses.
         existing = rec.get("name") or ""
-        new_to_it = existing == assigned and agent_name.told(session_id, CFG) != existing
-        if blocklist.is_blocked(existing, blocked):
+        new_to_it = existing == assigned and memory.told(session_id, CFG) != existing
+        if policy.is_blocked(existing):
             return                # it keeps the name, but is never told it
         if existing and (event == "SessionStart" or new_to_it):
             emit(existing, event)
             if existing == assigned:
-                agent_name.mark_told(session_id, existing, CFG)
+                memory.mark_told(session_id, existing, CFG)
         return
 
     # A process that already holds this id's name keeps it even if blocked since,
     # when Claude Code relabels it over the name. A resume is not that process.
-    name = pick(rec.get("cwd") or payload.get("cwd") or "", session_id, rec,
-                running=same_process)
+    chosen = pick(settings, rec.get("cwd") or payload.get("cwd") or "", session_id, rec,
+                  running=same_process)
+    name = chosen.name
     if not name:
         return
-    if write_name(path, name, pool, fixed, assigned):
+    if write_name(path, name, policy, fixed, assigned, same_process):
         # The peer file now says the name is taken, so the reservation that
         # covered the gap has nothing left to cover. Dropping it here is what
         # keeps a short-lived session from locking its project out of its own
         # name on the next launch.
         release(name)
-        agent_name.carry(session_id, rec, CFG)   # the pick just rewrote the entry
-        if blocklist.is_blocked(name, blocked):
+        memory.carry(session_id, rec, CFG)   # the pick just rewrote the entry
+        if policy.is_blocked(name):
             return            # kept, not announced
-        emit(name, event)
+        emit(name, event, chosen.warnings)
         if name == assigned:
-            agent_name.mark_told(session_id, name, CFG)
+            memory.mark_told(session_id, name, CFG)
 
 
 if __name__ == "__main__":

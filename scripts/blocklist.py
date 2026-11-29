@@ -27,12 +27,16 @@ def base_name(name):
 
 
 def path_of(cfg):
-    return Path(os.environ.get("CAN_BLOCKLIST") or Path(cfg) / "agent-names" / "blocklist.txt")
+    return Path(cfg) / "agent-names" / "blocklist.txt"
 
 
-def load(cfg):
-    """The blocked names, case-folded. A missing or unreadable file blocks nothing."""
-    path = path_of(cfg)
+def load(cfg, path=None):
+    """The blocked names, case-folded. A missing or unreadable file blocks nothing.
+
+    `path` is the file to read when it is not the one under `cfg`
+    (`naming.Settings.blocklist_file`).
+    """
+    path = path_of(cfg) if path is None else Path(path)
     try:
         with path.open(encoding="utf-8") as fh:
             lines = [ln.strip() for ln in fh]

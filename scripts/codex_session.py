@@ -1,22 +1,24 @@
 """Reserve Codex session names in the Claude agent-names registry (Linux only).
 
 Codex runs this as a SessionStart and SessionEnd hook. The name comes from
-pick_name.py, the same chooser the Claude hook runs, so work areas
+pick_name.pick(), the same chooser the Claude hook runs, so work areas
 and a session's remembered name apply to Codex exactly as they do to Claude.
 The record is written as `sessions/codex-<pid>-<session id>.json`, where every
 reader of the registry finds it like any other peer.
 """
+import dataclasses
 import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 
+import memory
+import naming
+import pick_name
 import registry
 
 PROC = "/proc"
-PICK = Path(__file__).resolve().parent / "pick_name.py"
 CFG = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
 
 
@@ -36,18 +38,18 @@ def codex_pid():
 def pick(sid, cwd):
     # CAN_NAME fixes a resident's name and skips the occupied-name check; a
     # Codex session that inherited it would publish another session's name.
-    env = {k: v for k, v in os.environ.items() if k != "CAN_NAME"}
-    env.update(CAN_SESSION=sid, CAN_CWD=cwd)
-    out = subprocess.run([sys.executable, str(PICK)], env=env, text=True,
-                         capture_output=True, timeout=20).stdout.strip()
+    settings = dataclasses.replace(naming.Settings.from_env(cfg=CFG), name="", lock_timeout=20.0)
+    try:
+        out = pick_name.pick(pick_name.Request(cwd=cwd, session_id=sid), settings).name
+    except Exception:                    # Busy, or a state file the picker cannot read
+        out = ""
     if not out:
         raise RuntimeError("No agent name could be picked (is the name pool empty?)")
     return out
 
 
 def release(name):
-    subprocess.run([sys.executable, str(PICK), "--release", name],
-                   env=os.environ, capture_output=True, timeout=20)
+    memory.release(name, CFG)
 
 
 def update(event, sid, cwd, pid):
@@ -90,10 +92,10 @@ def main(argv, stdin):
         pid = int(argv[0]) if argv else codex_pid()
         name = update(event, payload["session_id"], payload["cwd"], pid)
     except (ValueError, RuntimeError, OSError, KeyError, TypeError,
-            subprocess.SubprocessError) as err:
+            pick_name.Busy) as err:
         print(f"codex_session: {type(err).__name__}: {err}", file=sys.stderr)
         return 1
-    if name:
+    if name and naming.valid(name):
         print(f"Your shared agent name for this Codex session is {name}. "
               "Use it when identifying yourself to other agents.")
     return 0

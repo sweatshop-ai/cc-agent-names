@@ -201,13 +201,30 @@ life.close()
 #
 # The picker takes the pick lock and reads every state file, so a hook that runs
 # it on each prompt for a session already settled pays for nothing. A counter in
-# a sitecustomize on PYTHONPATH records each real pick (not `--release`).
+# a sitecustomize on PYTHONPATH records each real pick.
 
 COUNTER = tempfile.TemporaryDirectory()
+# The hook and the status line call pick_name.pick() in process now, so the
+# counter wraps that function when the module is first imported.
 Path(COUNTER.name, "sitecustomize.py").write_text(
-    "import os, sys\n"
-    "if sys.argv and sys.argv[0].endswith('pick_name.py') and '--release' not in sys.argv:\n"
-    "    open(os.environ['PICK_LOG'], 'a').write('pick\\n')\n")
+    "import importlib.abc, importlib.util, os, sys\n"
+    "class Wrap(importlib.abc.MetaPathFinder):\n"
+    "    def find_spec(self, name, path, target=None):\n"
+    "        if name != 'pick_name':\n"
+    "            return None\n"
+    "        sys.meta_path.remove(self)\n"
+    "        spec = importlib.util.find_spec(name)\n"
+    "        load = spec.loader.exec_module\n"
+    "        def exec_module(module):\n"
+    "            load(module)\n"
+    "            real = module.pick\n"
+    "            def counted(*a, **k):\n"
+    "                open(os.environ['PICK_LOG'], 'a').write('pick\\n')\n"
+    "                return real(*a, **k)\n"
+    "            module.pick = counted\n"
+    "        spec.loader.exec_module = exec_module\n"
+    "        return spec\n"
+    "sys.meta_path.insert(0, Wrap())\n")
 
 
 def counted(life):

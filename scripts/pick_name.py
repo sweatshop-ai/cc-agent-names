@@ -29,59 +29,72 @@ own name rather than waiting for the first to exit.
 A path covered by a work area (`areas.json`, see areas.py) is named from the
 area's roster instead, and never touches projects.json. `CAN_NAME` in the
 environment overrides everything but the person's own /rename.
+
+`pick(request, settings)` is the interface; `decide` is the choice itself, a
+function of the policy, a snapshot of the state, the request and a random
+source, with no file in sight. `python3 pick_name.py` is the adapter the shell
+wrapper uses: it reads the environment into a `Request` and `Settings`.
 """
-import fcntl
-import json
+import dataclasses
 import os
 import random
 import subprocess
 import sys
 import time
-from pathlib import Path
+from typing import NamedTuple
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import agent_name  # noqa: E402
-import areas  # noqa: E402
-import registry  # noqa: E402
-import blocklist  # noqa: E402
-from blocklist import base_name  # noqa: E402
-
-# A reservation only has to cover the gap between choosing a name and Claude
-# writing its peer file -- a second or two. After that the peer file itself says
-# the name is taken, so the reservation is redundant. Holding one for longer just
-# means a session that exits soon after starting keeps its project's name locked
-# out of the next launch.
-RESERVE_TTL = 30
-
-# A session id never comes back once its session is gone for good, so the memory
-# of what it was called is only useful while a resume is still plausible.
-SESSION_TTL = 30 * 24 * 3600
-
-cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
-state = cfg / "agent-names"
-# CAN_SEED makes every random choice a function of the seed and the state, so a
-# caller that asks twice about the same state (adopt_all's preview, then its run)
-# gets the same answer. Unset, each pick is a fresh roll, as it always was.
-rng = random.Random(os.environ["CAN_SEED"]) if os.environ.get("CAN_SEED") else random
-names_file = Path(os.environ.get("CAN_NAMES") or (state / "names.txt"))
-if not names_file.is_file():
-    names_file = Path(__file__).resolve().parent.parent / "data" / "names.txt"
+import areas
+import memory
+import naming
+import registry
+from memory import Busy  # noqa: F401  (re-exported: what `pick` raises)
+from naming import base_name
 
 
-def reservation(entry):
-    """A held name's (timestamp, session id), old format or new.
+@dataclasses.dataclass(frozen=True)
+class Request:
+    """Who is asking for a name.
 
-    Reservations used to be a bare timestamp. One written by an older version is
-    still honoured -- it just belongs to nobody, so it holds against everyone.
+    cwd        the session's own directory: it decides which project's name it
+               inherits
+    session_id decides whether it already has a name of its own to go back to
+    pid, procstart  which process it is, so /clear (a new id, the same process)
+               keeps the name
+    running    this process already holds a name: keep it, blocked or not
+    fixed      the resident's name (`CAN_NAME`): the same on every run
     """
-    if isinstance(entry, dict):
-        return entry.get("at") or 0, entry.get("sid") or ""
-    if isinstance(entry, (int, float)):
-        return entry, ""
-    return 0, ""
+    cwd: str = ""
+    session_id: str = ""
+    pid: str = ""
+    procstart: str = ""
+    running: bool = False
+    fixed: str = ""
 
 
-def live_names(mine=""):
+class Pick(NamedTuple):
+    name: str                 # "" when there is nothing to hand out
+    warnings: tuple = ()      # said, never silent: a resident clash
+
+
+@dataclasses.dataclass
+class Snapshot:
+    """The state `decide` reads, already narrowed to this request."""
+    taken: set                # held by a live session or reserved by another
+    live: set                 # held by a live session other than the asker
+    entry: dict               # what this session was last called (sessions.json)
+    remembered: str = None    # this project's usual name (projects.json)
+    spoken_for: set = frozenset()    # every name another project has claimed
+
+
+class Decision(NamedTuple):
+    name: str = None
+    warnings: tuple = ()
+    project: str = None       # "new": the project's first name; "touch": used again
+    joins: str = None         # the area whose roster the name joins for good
+    assigned: bool = False    # the session's own assigned name, handed back
+
+
+def live_names(cfg, mine=""):
     """Names currently held by live sessions, per Claude's own registry.
 
     A session's own record is skipped. Otherwise a session asking to be renamed
@@ -115,70 +128,7 @@ def project_key(cwd):
     return os.path.realpath(cwd)
 
 
-def load_map(path):
-    try:
-        with path.open(encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def save_map(path, data):
-    tmp = path.with_suffix(".tmp")
-    try:
-        with tmp.open("w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=1, sort_keys=True)
-        os.replace(tmp, path)
-    except OSError:
-        pass
-
-
-def load_pool(blocked):
-    seen, pool = set(), []
-    try:
-        with names_file.open(encoding="utf-8") as fh:
-            for line in fh:
-                name = line.strip()
-                if (name and not name.startswith("#") and name not in seen
-                        and not blocklist.is_blocked(name, blocked)):
-                    seen.add(name)
-                    pool.append(name)
-    except OSError:
-        return []
-    return pool
-
-
-def release(name):
-    """Drop a reservation, because the name is now in the peer file.
-
-    The caller that writes the peer file itself -- the SessionStart hook -- can
-    say so the moment it lands, microseconds after choosing. Then no reservation
-    outlives its purpose, and a session that exits seconds later never keeps its
-    project locked out of its own name. The shell wrapper cannot do this: it
-    chooses before Claude exists, so it has to fall back on RESERVE_TTL.
-    """
-    reservations = state / "reservations.json"
-    try:
-        with open(state / "pick.lock", "a+") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            try:
-                with reservations.open(encoding="utf-8") as fh:
-                    held = json.load(fh)
-            except (OSError, ValueError):
-                return
-            if not isinstance(held, dict) or name not in held:
-                return
-            held.pop(name, None)
-            tmp = reservations.with_suffix(".tmp")
-            with tmp.open("w", encoding="utf-8") as fh:
-                json.dump(held, fh)
-            os.replace(tmp, reservations)
-    except OSError:
-        pass
-
-
-def suffixed(pool, taken, blocked=frozenset()):
+def suffixed(pool, taken, rng, blocked=frozenset()):
     """More sessions than names: suffix rather than collide."""
     base = rng.choice(pool)
     n = 2
@@ -187,7 +137,7 @@ def suffixed(pool, taken, blocked=frozenset()):
     return f"{base}-{n}"
 
 
-def area_pick(area, taken, pool, in_areas, spoken_for, blocked=frozenset()):
+def area_pick(area, taken, pool, in_areas, spoken_for, rng, blocked=frozenset()):
     """(name, joins): the first free name of the area's roster, or a newcomer.
 
     A newcomer comes when the roster is spent, and joins it for good. It is a
@@ -203,152 +153,149 @@ def area_pick(area, taken, pool, in_areas, spoken_for, blocked=frozenset()):
     if not newcomers:
         # An empty roster (a malformed one reads as []) borrows no area's name.
         own = area["roster"] or [n for n in pool if n not in in_areas]
-        return (suffixed(own, taken | in_areas, blocked) if own else None), False
+        return (suffixed(own, taken | in_areas, rng, blocked) if own else None), False
     return rng.choice([n for n in newcomers if n not in spoken_for] or newcomers), True
 
 
-def main():
-    if len(sys.argv) > 2 and sys.argv[1] == "--release":
-        release(sys.argv[2])
-        return
+def decide(policy, snap, request, rng):
+    """The name for this request, and what choosing it changes. No I/O.
 
-    state.mkdir(parents=True, exist_ok=True)
-    reservations = state / "reservations.json"
+    In order of priority: a resident's own name; this session's own name when
+    free; its work area's roster; this project's usual name when free; a free
+    name from the pool; a suffixed name when the pool is spent.
+    """
+    fixed = request.fixed
+    if fixed and not policy.allowed(fixed):
+        return Decision()                    # a resident's blocked or invalid name is refused
+    pool, in_areas, blocked = policy.pool, policy.in_areas, policy.blocked
+    area_name, area = policy.area_for(request.cwd)
+    taken, spoken_for = snap.taken, snap.spoken_for
 
-    with open(state / "pick.lock", "a+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    remembered = snap.remembered
+    # Editing a name out of names.txt is how you retire it, and blocklist.txt is
+    # how you keep one out of a roster you do not own. A preference recorded
+    # before that must not resurrect it.
+    if remembered and (remembered not in pool or policy.is_blocked(remembered)
+                       or not naming.valid(remembered)):
+        remembered = None
 
+    # What this session was called the last time it was named. It outranks the
+    # project's usual name, which a sibling session may well be holding: keeping
+    # one session on one name matters more than which name a project tends to
+    # use, and peers have already been told this one.
+    entry = snap.entry
+    mine = entry.get("name")
+    # A name assigned from outside (`agent-name set`) was never the roster's to
+    # retire; anything else leaves with its roster entry. Blocking a name
+    # outranks both: it is the one thing an assignment cannot keep. A running
+    # session is the exception: it is handed back its own name, blocked or not.
+    if mine and not naming.valid(mine):
+        mine = None                  # stored before names were validated, or by hand
+    elif mine and policy.is_blocked(mine):
+        if not request.running:
+            mine = None
+    elif mine and (not entry.get("assigned") and base_name(mine) not in pool
+                   and base_name(mine) not in in_areas):
+        mine = None
+    if not pool and not fixed and not (area and area["roster"]) and not mine:
+        return Decision()                    # nothing to hand out
+
+    warnings, project, joins = (), None, None
+    if fixed:
+        # A resident's name, set in its environment: the same on every run,
+        # held or not, and no roster or project is consulted.
+        chosen = fixed
+        if fixed in snap.live:
+            warnings = (f"{fixed} is held by a live session; two sessions now answer to it",)
+    elif mine and mine not in taken:
+        chosen = mine                        # this session's own name, free
+    elif area is not None:
+        chosen, newcomer = area_pick(area, taken, pool, in_areas, spoken_for, rng, blocked)
+        if chosen is None:
+            return Decision()                # nothing to hand out
+        joins = area_name if newcomer else None
+    elif remembered and remembered not in taken:
+        chosen = remembered                  # this project's usual name, free
+    elif free := [n for n in pool if n not in taken]:
+        # A name nobody is known by, else one another project is known by; an
+        # area's name only when nothing else is free.
+        outside = [n for n in free if n not in in_areas]
+        fresh = [n for n in outside if n not in spoken_for]
+        chosen = rng.choice(fresh or outside or free)
+        if not remembered:
+            project = "new"                  # first session in this project: its name
+    elif pool:
+        chosen = suffixed(pool, taken, rng, blocked)
+    else:
+        return Decision()                    # nothing to hand out
+
+    if not naming.valid(chosen):
+        return Decision()                    # a gate, whatever got here
+    # A resident or an area session is never named per project.
+    if project is None and not fixed and area is None and remembered == chosen:
+        project = "touch"
+    return Decision(chosen, warnings, project, joins,
+                    bool(chosen == mine and entry.get("assigned")))
+
+
+def pick(request, settings):
+    """Choose a free name for the session in `request`, remember it, return it.
+
+    Raises `Busy` when the picker's lock is not free within
+    `settings.lock_timeout`. The policy, the live names and the memory are read
+    under that lock, so they are one snapshot.
+    """
+    rng = random.Random(settings.seed) if settings.seed else random.Random()
+    cfg, sid = settings.cfg, request.session_id
+    with memory.locked(cfg, settings.lock_timeout) as m:
         now = time.time()
-        try:
-            with reservations.open(encoding="utf-8") as fh:
-                held = json.load(fh)
-        except (OSError, ValueError):
-            held = {}
-        if not isinstance(held, dict):
-            held = {}
-        # Drop reservations whose session has had ample time to register: if the
-        # name were still in use, a live peer file would say so.
-        held = {n: e for n, e in held.items()
-                if now - reservation(e)[0] < RESERVE_TTL}
-
-        cwd = os.environ.get("CAN_CWD") or os.getcwd()
-        areas_file = areas.path_of(state)
-        known_areas = areas.load(areas_file)
-        area_name, area = areas.match(cwd, known_areas)
-        in_areas = areas.names(known_areas)
-        # Read under the lock, so the pool and the blocklist are one snapshot.
-        blocked = blocklist.load(cfg)
-        pool = load_pool(blocked)
-        if area is not None:
-            # A blocked name stays on the roster file but is never handed out
-            # from it; it still counts in in_areas, so no other area takes it.
-            area = dict(area, roster=[n for n in area["roster"]
-                                      if not blocklist.is_blocked(n, blocked)])
-        fixed = (os.environ.get("CAN_NAME") or "").strip()
-        if fixed and blocklist.is_blocked(fixed, blocked):
-            return                                 # a resident's blocked name is refused
-
-        projects_file = state / "projects.json"
-        projects = load_map(projects_file)
+        # Reservations whose session has had ample time to register are dropped,
+        # and so are sessions not seen in a month.
+        m.expire(now)
+        policy = naming.Policy.load(settings)
+        cwd = request.cwd or os.getcwd()
+        request = dataclasses.replace(request, cwd=cwd)
         key = project_key(cwd)
-
-        # What each session has been called. Pruned by age: a session id that
-        # has not been seen in a month is not coming back.
-        sid = os.environ.get("CAN_SESSION") or ""
-        sessions_file = state / "sessions.json"
-        sessions = {s: v for s, v in load_map(sessions_file).items()
-                    if isinstance(v, dict)
-                    and now - (v.get("last_used") or 0) < SESSION_TTL}
+        sessions, projects, held = m.sessions, m.projects, m.held
 
         # The same process under an earlier id is this session: /clear gives a
         # new id, not a new conversation. The callers say which process it is.
-        pid, start = os.environ.get("CAN_PID") or "", os.environ.get("CAN_PROCSTART") or ""
+        pid, start = request.pid, request.procstart
         mine_sids = {sid, (sessions.get(sid) or {}).get("from") if isinstance(
             sessions.get(sid), dict) else None}
         if sid and pid.isdigit() and start:
             # What an earlier id of this process reserved is this session's too.
             mine_sids |= {s for s, e in sessions.items() if isinstance(e, dict)
                           and e.get("pid") == int(pid) and e.get("procStart") == start}
-            if agent_name.claim(sessions, sid, int(pid), start, cfg):
-                save_map(sessions_file, sessions)
+            if m.claim(sid, int(pid), start):
+                m.save_sessions()
 
         # A session's own reservation must not count against it. The statusline
         # can adopt the same session twice inside the window, and the second pass
         # would otherwise find the name it just chose already spoken for.
-        taken = live_names(sid) | {n for n, e in held.items()
-                                   if not sid or reservation(e)[1] not in mine_sids}
-        free = [n for n in pool if n not in taken]
-
-        remembered = (projects.get(key) or {}).get("name")
-        # Editing a name out of names.txt is how you retire it, and blocklist.txt
-        # is how you keep one out of a roster you do not own. A preference
-        # recorded before that must not resurrect it.
-        if remembered and (remembered not in pool or blocklist.is_blocked(remembered, blocked)):
-            remembered = None
-        # Every name another project has claimed, so a new project starts with
-        # an identity of its own rather than borrowing one already in use.
-        spoken_for = {(v or {}).get("name") for k, v in projects.items() if k != key}
-
-        # What this session was called the last time it was named. It outranks
-        # the project's usual name, which a sibling session may well be holding:
-        # keeping one session on one name matters more than which name a project
-        # tends to use, and peers have already been told this one.
+        live = live_names(cfg, sid)
+        taken = live | {n for n, e in held.items()
+                        if not sid or memory.reservation(e)[1] not in mine_sids}
         entry = (sessions.get(sid) or {}) if sid else {}
-        mine = entry.get("name")
-        # A name assigned from outside (`agent-name set`) was never the roster's
-        # to retire; anything else leaves with its roster entry. Blocking a name
-        # outranks both: it is the one thing an assignment cannot keep.
-        # A running session is the exception: it is handed back its own name,
-        # blocked or not, never a new one.
-        running = bool(os.environ.get("CAN_RUNNING"))
-        if mine and blocklist.is_blocked(mine, blocked):
-            if not running:
-                mine = None
-        elif mine and (not entry.get("assigned") and base_name(mine) not in pool
-                       and base_name(mine) not in in_areas):
-            mine = None
-        if not pool and not fixed and not (area and area["roster"]) and not mine:
-            return                                 # nothing to hand out
+        snap = Snapshot(
+            taken=taken, live=live, entry=entry,
+            remembered=(projects.get(key) or {}).get("name"),
+            # Every name another project has claimed, so a new project starts
+            # with an identity of its own rather than borrowing one in use.
+            spoken_for={(v or {}).get("name") for k, v in projects.items() if k != key})
+        decision = decide(policy, snap, request, rng)
+        chosen = decision.name
+        if not chosen:
+            return Pick("", decision.warnings)
 
-        # A resident or an area session is never named per project, so it
-        # leaves projects.json as it found it.
-        per_project = not fixed and area is None
-        if fixed:
-            # A resident's name, set in its environment: the same on every run,
-            # held or not, and no roster or project is consulted.
-            chosen = fixed
-            if fixed in live_names(sid):
-                # The resident keeps its name; the clash is said, not silent.
-                print(f"pick_name: {fixed} is held by a live session; "
-                      "two sessions now answer to it", file=sys.stderr)
-        elif mine and mine not in taken:
-            chosen = mine                          # this session's own name, free
-        elif area is not None:
-            chosen, joins = area_pick(area, taken, pool, in_areas, spoken_for, blocked)
-            if chosen is None:
-                return                             # nothing to hand out
-            if joins:
-                areas.grow(areas_file, area_name, chosen)
-        elif remembered and remembered not in taken:
-            chosen = remembered                    # this project's usual name, free
-        elif free:
-            # A name nobody is known by, else one another project is known by;
-            # an area's name only when nothing else is free.
-            outside = [n for n in free if n not in in_areas]
-            fresh = [n for n in outside if n not in spoken_for]
-            chosen = rng.choice(fresh or outside or free)
-            if not remembered:
-                # First session in this project: this becomes its name.
-                projects[key] = {"name": chosen, "last_used": int(now)}
-                save_map(projects_file, projects)
-        elif pool:
-            chosen = suffixed(pool, taken, blocked)
-        else:
-            return                                 # nothing to hand out
-
-        if per_project and remembered == chosen:
+        if decision.joins:
+            areas.grow(settings.areas_path, decision.joins, chosen)
+        if decision.project == "new":
+            projects[key] = {"name": chosen, "last_used": int(now)}
+            m.save_projects()
+        elif decision.project == "touch":
             projects[key]["last_used"] = int(now)
-            save_map(projects_file, projects)
+            m.save_projects()
 
         if sid:
             sessions[sid] = {"name": chosen, "last_used": int(now)}
@@ -357,20 +304,38 @@ def main():
                     sessions[sid][k] = entry[k]            # which process it is
             if "pid" not in entry and pid.isdigit() and start:
                 # A first adoption: no entry existed for claim to stamp.
-                agent_name.claim(sessions, sid, int(pid), start, cfg)
+                m.claim(sid, int(pid), start)
             if entry.get("told"):
                 sessions[sid]["told"] = entry["told"]   # what the hook last said
-            if chosen == mine and entry.get("assigned"):
+            if decision.assigned:
                 sessions[sid]["assigned"] = True
-            save_map(sessions_file, sessions)
+            m.save_sessions()
 
         held[chosen] = {"at": now, "sid": sid}
-        tmp = reservations.with_suffix(".tmp")
-        with tmp.open("w", encoding="utf-8") as fh:
-            json.dump(held, fh)
-        os.replace(tmp, reservations)
+        m.save_held()
+    return Pick(chosen, decision.warnings)
 
-    print(chosen)
+
+def main(argv=None, environ=None):
+    """The shell wrapper's way in: the environment is the request."""
+    argv = sys.argv if argv is None else argv
+    environ = os.environ if environ is None else environ
+    settings = naming.Settings.from_env(environ)
+    if len(argv) > 2 and argv[1] == "--release":
+        memory.release(argv[2], settings.cfg)
+        return
+    request = Request(
+        cwd=environ.get("CAN_CWD") or os.getcwd(), session_id=environ.get("CAN_SESSION") or "",
+        pid=environ.get("CAN_PID") or "", procstart=environ.get("CAN_PROCSTART") or "",
+        running=bool(environ.get("CAN_RUNNING")), fixed=settings.name)
+    try:
+        result = pick(request, settings)
+    except Busy:
+        return
+    for warning in result.warnings:
+        print(f"pick_name: {warning}", file=sys.stderr)
+    if result.name:
+        print(result.name)
 
 
 if __name__ == "__main__":
