@@ -192,6 +192,23 @@ class CodexSession(unittest.TestCase):
                              capture_output=True, text=True, env=env, timeout=30).stdout.strip()
         self.assertEqual(out, "Anna-2")
 
+    def test_a_resident_keeps_its_name_and_the_clash_with_a_codex_session_is_reported(self):
+        self.roster.write_text("Anna\n", encoding="utf-8")
+        self.hook("SessionStart")
+        env = {**self.env, "CAN_NAME": "Anna", "CAN_SESSION": "the-resident",
+               "CAN_CWD": "/tmp/elsewhere"}
+        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "pick_name.py")],
+                           capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(r.stdout.strip(), "Anna")
+        self.assertIn("held by a live session", r.stderr)
+
+    def test_a_resident_with_a_free_name_says_nothing(self):
+        env = {**self.env, "CAN_NAME": "Zed", "CAN_SESSION": "the-resident",
+               "CAN_CWD": "/tmp/elsewhere"}
+        r = subprocess.run([sys.executable, str(ROOT / "scripts" / "pick_name.py")],
+                           capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual((r.stdout.strip(), r.stderr), ("Zed", ""))
+
     def test_two_starts_at_once_both_succeed(self):
         procs = [subprocess.Popen([sys.executable, str(SCRIPT), str(self.codex.pid)],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE,
