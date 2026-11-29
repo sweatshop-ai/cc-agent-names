@@ -115,7 +115,11 @@ def get_name(session_id, cfg=None, proc="/proc"):
     if rec and registry.is_live(rec, proc) and rec.get("name"):
         return rec["name"]
     entry = _load(state_dir(cfg) / "sessions.json").get(session_id)
-    return (entry or {}).get("name") or "" if isinstance(entry, dict) else ""
+    name = (entry or {}).get("name") or "" if isinstance(entry, dict) else ""
+    # The picker will not restore a blocked name, so it is not the name to expect.
+    if name and blocklist.is_blocked(name, blocklist.load(registry.config_dir(cfg))):
+        return ""
+    return name
 
 
 def told(session_id, cfg=None):
@@ -166,7 +170,7 @@ def main(argv):
         name = args[1].strip()
         if blocklist.is_blocked(name, blocklist.load(registry.config_dir())):
             print(f"agent-name: {name} is on the blocklist "
-                  f"({state_dir() / 'blocklist.txt'})", file=sys.stderr)
+                  f"({blocklist.path_of(registry.config_dir())})", file=sys.stderr)
             return 1
         print(set_name(args[0], name))
         return 0

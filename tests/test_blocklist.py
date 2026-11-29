@@ -47,7 +47,8 @@ class Cfg:
         if blocked is not None:
             (self.state / "blocklist.txt").write_text("\n".join(blocked) + "\n")
         self.env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.cfg))
-        self.env.pop("CAN_NAMES", None)
+        for var in ("CAN_NAMES", "CAN_NAME", "CAN_BLOCKLIST", "CAN_AREAS", "CAN_SESSION", "CAN_CWD"):
+            self.env.pop(var, None)
         self.cwd = os.path.realpath(self.tmp.name)
 
     def pick(self, sid="s-1"):
@@ -219,6 +220,22 @@ c.close()
 c = Cfg(roster=["Anna", "Bo"], blocked=["Anna"])
 c.write("sessions.json", {"s-h2": {"name": "Anna", "assigned": True, "last_used": int(time.time())}})
 check("the hook does not announce a blocked assigned name", "Anna" not in hook_out(c, "s-h2"))
+c.close()
+# --- edges Codex found --------------------------------------------------------
+
+c = Cfg(roster=["Anna"], blocked=["Anna"])
+c.write("sessions.json", {"s-e1": {"name": "Zoe", "assigned": True, "last_used": int(time.time())}})
+check("an assigned name survives a pool that is entirely blocked", c.pick("s-e1") == "Zoe")
+c.close()
+
+c = Cfg(roster=["Anna", "Bo"], blocked=["Anna"])
+c.write("sessions.json", {"s-e2": {"name": "Anna", "last_used": int(time.time())}})
+check("agent-name get does not promise a blocked remembered name",
+      c.agent_name("get", "s-e2").stdout.strip() == "")
+(c.state / "blocklist.txt").write_bytes("Bo\n".encode("utf-16"))
+out = c.agent_name("set", "s-e3", "Zed")
+check("a blocklist in a foreign encoding blocks nothing and crashes nothing",
+      out.returncode == 0 and out.stdout.strip() == "Zed", repr((out.returncode, out.stderr[-200:])))
 c.close()
 
 print()

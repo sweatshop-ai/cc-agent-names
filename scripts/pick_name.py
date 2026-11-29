@@ -129,8 +129,7 @@ def save_map(path, data):
         pass
 
 
-def load_pool():
-    blocked = blocklist.load(cfg)
+def load_pool(blocked):
     seen, pool = set(), []
     try:
         with names_file.open(encoding="utf-8") as fh:
@@ -208,8 +207,6 @@ def main():
         release(sys.argv[2])
         return
 
-    pool = load_pool()
-
     state.mkdir(parents=True, exist_ok=True)
     reservations = state / "reservations.json"
 
@@ -234,7 +231,9 @@ def main():
         known_areas = areas.load(areas_file)
         area_name, area = areas.match(cwd, known_areas)
         in_areas = areas.names(known_areas)
+        # Read under the lock, so the pool and the blocklist are one snapshot.
         blocked = blocklist.load(cfg)
+        pool = load_pool(blocked)
         if area is not None:
             # A blocked name stays on the roster file but is never handed out
             # from it; it still counts in in_areas, so no other area takes it.
@@ -243,8 +242,6 @@ def main():
         fixed = (os.environ.get("CAN_NAME") or "").strip()
         if fixed and blocklist.is_blocked(fixed, blocked):
             return                                 # a resident's blocked name is refused
-        if not pool and not fixed and not (area and area["roster"]):
-            return                                 # nothing to hand out
 
         projects_file = state / "projects.json"
         projects = load_map(projects_file)
@@ -288,6 +285,8 @@ def main():
                      or (not entry.get("assigned") and base_name(mine) not in pool
                          and base_name(mine) not in in_areas)):
             mine = None
+        if not pool and not fixed and not (area and area["roster"]) and not mine:
+            return                                 # nothing to hand out
 
         # A resident or an area session is never named per project, so it
         # leaves projects.json as it found it.

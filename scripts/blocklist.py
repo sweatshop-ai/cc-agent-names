@@ -26,13 +26,17 @@ def base_name(name):
     return name
 
 
+def path_of(cfg):
+    return Path(os.environ.get("CAN_BLOCKLIST") or Path(cfg) / "agent-names" / "blocklist.txt")
+
+
 def load(cfg):
     """The blocked names, case-folded. A missing or unreadable file blocks nothing."""
-    path = Path(os.environ.get("CAN_BLOCKLIST") or Path(cfg) / "agent-names" / "blocklist.txt")
+    path = path_of(cfg)
     try:
         with path.open(encoding="utf-8") as fh:
             lines = [ln.strip() for ln in fh]
-    except OSError:
+    except (OSError, UnicodeError):
         return set()
     return {ln.casefold() for ln in lines if ln and not ln.startswith("#")}
 
