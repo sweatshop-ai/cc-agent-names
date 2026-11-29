@@ -110,11 +110,9 @@ def write_name(path, name, policy, fixed="", assigned=None, running=False):
 
 def context(name, warnings=()):
     text = (
-        f"Your name in this session is {name}. Other Claude Code sessions on this "
-        f"machine see you as \"{name}\" in ListAgents and reach you with "
-        f"SendMessage {{to: \"{name}\"}}. Open a reply to a peer with your own name "
-        f"so the conversation is readable. This is an address, not an identity: it "
-        f"does not change how you work or who you are."
+        f"Your name in this session is {name}. Peers see you as \"{name}\" in "
+        f"ListAgents and reach you with SendMessage {{to: \"{name}\"}}. Open each "
+        f"reply to a peer with it. It is an address, not an identity."
     )
     # What the picker had to say: a resident's name that another session holds.
     return " ".join([text, *warnings])

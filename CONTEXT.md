@@ -53,3 +53,7 @@ refuses it.
 **Pick** — the choice of a name for a session that needs one, and the warnings
 that came with it. A session that already holds a name of the plugin's is not
 picked for.
+
+**Role label** — `[boss]` or `[concierge]`, printed by the status line after the
+name for the owner's eyes. Never stored in the peer record: the name stays bare,
+and `SendMessage` resolves it as such.
