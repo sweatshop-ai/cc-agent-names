@@ -5,6 +5,9 @@
 - **A session keeps its name across `/clear`** (#5): `/clear` gives the running process a new
   session id and Claude Code puts an assigned name back to a derived label. The hook now carries
   the name over when the same process (pid and start time) turns up under a new id.
+- **Codex sessions get a name from the shared registry**: `scripts/codex_session.py`
+  reserves one on `SessionStart` and releases it on `SessionEnd`; a bad session id or
+  a missing Codex process is a one-line error. See "Codex sessions" in the README.
 - **The status line labels a boss and a concierge**: `Anton [boss]`, `Fatima [concierge]`.
   Display only; the name in the peer record, `ListAgents` and `SendMessage` stays bare.
 
