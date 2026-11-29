@@ -336,6 +336,16 @@ finally:
 check("a record unlinked during the lookup is skipped, not an error", ok, repr(out))
 w.close()
 
+w = World()
+w.process(100, start=5000)
+w.peer(100, "s-claude", start=5000)
+codex_rec(w, 100, "s-codex", start=5000)
+w.process(500, ppid=100)
+check("a Claude record and a Codex record under one pid are ambiguous too",
+      registry.own(pid=500, cfg=w.cfg, proc=w.proc, env={}) is None
+      and len(registry.own_sessions(pid=500, cfg=w.cfg, proc=w.proc, env={})) == 2)
+w.close()
+
 # --- no client reaches into the module ----------------------------------------------
 
 import ast  # noqa: E402
