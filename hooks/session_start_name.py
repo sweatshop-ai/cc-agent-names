@@ -163,7 +163,7 @@ def main():
     # A new id on a process we have seen is /clear: the name goes with it.
     memory.carry(session_id, rec, CFG)
 
-    policy = naming.Policy.load(CFG)
+    policy = naming.Policy.load(naming.Settings.from_env(cfg=CFG))
     # CAN_NAME in the session's environment fixes its name, like an assigned one.
     fixed = (os.environ.get("CAN_NAME") or "").strip()
     assigned = memory.assigned(session_id, CFG)

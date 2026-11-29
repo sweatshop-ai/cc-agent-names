@@ -169,7 +169,7 @@ def adopt(path, rec):
     Only `derived`/`auto`/`collision` names are replaced. A name you set with
     /rename reports `nameSource: "user"` and is never touched.
     """
-    policy = naming.Policy.load(config_dir())
+    policy = naming.Policy.load(naming.Settings.from_env(cfg=config_dir()))
     running = memory.ran_as(rec)
     if not naming.needs_name(rec, policy, running=running):
         return ""

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The naming policy: which names may exist, as one snapshot.
 
-`Policy.load(cfg)` reads the roster file, the work areas and the blocklist once
+`Policy.load(settings)` reads the roster file, the work areas and the blocklist once
 and answers every question the picker, the hook, the status line and
 `adopt_all` used to answer for themselves from the same three files:
 
@@ -16,6 +16,7 @@ and answers every question the picker, the hook, the status line and
 
 `blocklist.py` and `areas.py` stay as the readers of their files.
 """
+import dataclasses
 import os
 from pathlib import Path
 
@@ -88,11 +89,57 @@ def roster_name(name):
 BUNDLED = Path(__file__).resolve().parent.parent / "data" / "names.txt"
 
 
-def names_path(cfg, environ=None):
-    """The roster file: `CAN_NAMES`, else the owner's, else the bundled one."""
-    environ = os.environ if environ is None else environ
-    path = Path(environ.get("CAN_NAMES") or (Path(cfg) / "agent-names" / "names.txt"))
-    return path if path.is_file() else BUNDLED
+@dataclasses.dataclass(frozen=True)
+class Settings:
+    """Everything the environment tells the plugin, read once.
+
+    `from_env` is the only place `CAN_NAMES`, `CAN_BLOCKLIST`, `CAN_AREAS`,
+    `CAN_SEED` and `CAN_NAME` are read (the picker's command-line adapter also
+    reads the per-session ones, `CAN_SESSION` and the like, into a `Request`).
+    A file left `None` is the one under the state directory.
+
+    name         the resident name (`CAN_NAME`): fixes a session's name
+    seed         makes every random choice a function of the seed and the state,
+                 so a preview and a run that ask about the same state agree
+    lock_timeout seconds to wait for the picker's lock before giving up
+    """
+    cfg: Path
+    names_file: Path = None
+    blocklist_file: Path = None
+    areas_file: Path = None
+    seed: str = ""
+    name: str = ""
+    lock_timeout: float = 5.0
+
+    @classmethod
+    def from_env(cls, environ=None, cfg=None, **more):
+        environ = os.environ if environ is None else environ
+
+        def path(key):
+            return Path(environ[key]) if environ.get(key) else None
+
+        return cls(cfg=Path(cfg or environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"),
+                   names_file=path("CAN_NAMES"), blocklist_file=path("CAN_BLOCKLIST"),
+                   areas_file=path("CAN_AREAS"), seed=environ.get("CAN_SEED") or "",
+                   name=(environ.get("CAN_NAME") or "").strip(), **more)
+
+    @property
+    def state(self):
+        return Path(self.cfg) / "agent-names"
+
+    @property
+    def roster_path(self):
+        """The roster file: the one named, else the owner's, else the bundled one."""
+        path = Path(self.names_file or self.state / "names.txt")
+        return path if path.is_file() else BUNDLED
+
+    @property
+    def blocklist_path(self):
+        return Path(self.blocklist_file or blocklist.path_of(self.cfg))
+
+    @property
+    def areas_path(self):
+        return Path(self.areas_file or areas.path_of(self.state))
 
 
 def _roster(path):
@@ -121,17 +168,14 @@ class Policy:
         self._members = set(pool) | self.in_areas
 
     @classmethod
-    def load(cls, cfg, names=None, blocklist_file=None, areas_file=None):
-        """One snapshot of the files under `cfg`.
-
-        The three paths default to where the environment points (`CAN_NAMES`,
-        `CAN_BLOCKLIST`, `CAN_AREAS`), then to the state directory.
-        """
-        state = Path(cfg) / "agent-names"
-        blocked = blocklist.load(cfg) if blocklist_file is None else _blocked_of(blocklist_file)
-        roster = _roster(names if names is not None else names_path(cfg))
+    def load(cls, source):
+        """One snapshot of the three files `source` names: a `Settings`, or a
+        config directory (the files under it, whatever the environment says)."""
+        settings = source if isinstance(source, Settings) else Settings(cfg=Path(source))
+        blocked = blocklist.load(settings.cfg, settings.blocklist_path)
+        roster = _roster(settings.roster_path)
         pool = [n for n in roster if not blocklist.is_blocked(n, blocked)]
-        table = areas.load(areas_file if areas_file is not None else areas.path_of(state))
+        table = areas.load(settings.areas_path)
         table = {k: dict(a, roster=[n for n in a["roster"] if roster_name(n)])
                  for k, a in table.items()}
         return cls(pool, blocked, table)
@@ -163,12 +207,3 @@ class Policy:
         if area is not None:
             area = dict(area, roster=[n for n in area["roster"] if not self.is_blocked(n)])
         return name, area
-
-
-def _blocked_of(path):
-    try:
-        with Path(path).open(encoding="utf-8") as fh:
-            lines = [ln.strip() for ln in fh]
-    except (OSError, UnicodeError):
-        return set()
-    return {ln.casefold() for ln in lines if ln and not ln.startswith("#")}

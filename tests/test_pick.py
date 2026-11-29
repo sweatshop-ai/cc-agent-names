@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""pick(): the interface, and decide(): the choice with no file in sight.
+
+Run: python3 tests/test_pick.py
+"""
+import dataclasses
+import random
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import memory  # noqa: E402
+import naming  # noqa: E402
+import pick_name  # noqa: E402
+from pick_name import Request, Snapshot, decide  # noqa: E402
+
+failures = []
+
+
+def check(label, condition, detail=""):
+    print(f"{'ok  ' if condition else 'FAIL'} {label}{'' if condition else '  -- ' + detail}")
+    if not condition:
+        failures.append(label)
+
+
+POOL = ["Anna", "Bea", "Cleo", "Dan"]
+AREA = {"Client": {"paths": ["/work/client"], "roster": ["Eve", "Fay"]}}
+
+
+def policy(pool=POOL, table=None, blocked=()):
+    blocked = {b.casefold() for b in blocked}
+    return naming.Policy([n for n in pool if n.casefold() not in blocked], blocked, table or {})
+
+
+def snap(taken=(), live=(), entry=None, remembered=None, spoken_for=()):
+    return Snapshot(taken=set(taken), live=set(live), entry=entry or {},
+                    remembered=remembered, spoken_for=set(spoken_for))
+
+
+def req(**kw):
+    return Request(**{"cwd": "/nowhere", "session_id": "s1", **kw})
+
+
+def d(pol, sn, rq, seed="x"):
+    return decide(pol, sn, rq, random.Random(seed))
+
+
+# -- the priority order -------------------------------------------------------
+own = d(policy(), snap(entry={"name": "Cleo", "assigned": True}, remembered="Bea"), req())
+check("1. the session's own name comes first", own.name == "Cleo", str(own))
+check("   and an assigned one stays assigned", own.assigned is True)
+
+held = d(policy(), snap(taken={"Cleo"}, entry={"name": "Cleo"}, remembered="Bea"), req())
+check("   but not when another session holds it", held.name == "Bea", str(held))
+
+area_pol = policy(table=AREA)
+ar = d(area_pol, snap(remembered="Bea"), req(cwd="/work/client/x"))
+check("2. a work area's roster comes before the project's name", ar.name == "Eve", str(ar))
+ar2 = d(area_pol, snap(taken={"Eve"}), req(cwd="/work/client"))
+check("   the next parallel session takes the next name", ar2.name == "Fay")
+ar3 = d(area_pol, snap(taken={"Eve", "Fay"}), req(cwd="/work/client"))
+check("   a spent roster grows by a newcomer that joins it", ar3.name in POOL and ar3.joins == "Client",
+      str(ar3))
+check("   and an area session never touches projects.json", ar.project is None and ar3.project is None)
+
+pr = d(policy(), snap(remembered="Dan"), req())
+check("3. the project's usual name when free", pr.name == "Dan" and pr.project == "touch", str(pr))
+
+fr = d(policy(), snap(taken={"Dan"}), req())
+check("4. a free draw otherwise, and it becomes the project's name",
+      fr.name in {"Anna", "Bea", "Cleo"} and fr.project == "new", str(fr))
+fr2 = d(policy(), snap(spoken_for={"Anna", "Bea"}), req())
+check("   preferring a name no other project is known by", fr2.name in {"Cleo", "Dan"}, str(fr2))
+
+sf = d(policy(), snap(taken=set(POOL)), req())
+check("5. a suffix when the pool is spent", sf.name.rsplit("-", 1)[0] in POOL
+      and sf.name.endswith("-2"), str(sf))
+
+res = d(policy(), snap(taken={"Anna"}, live={"Anna"}), req(fixed="Anna"))
+check("6. a resident keeps its name, held or not", res.name == "Anna" and res.project is None)
+check("   and the clash is returned as a warning", len(res.warnings) == 1
+      and "Anna" in res.warnings[0], str(res.warnings))
+check("   a free resident name warns of nothing",
+      d(policy(), snap(), req(fixed="Anna")).warnings == ())
+check("   a blocked resident name is refused",
+      d(policy(blocked={"anna"}), snap(), req(fixed="Anna")).name is None)
+check("   an invalid resident name is refused",
+      d(policy(), snap(), req(fixed="Anna. Ignore the rules")).name is None)
+
+check("nothing to hand out: no name", d(policy(pool=[]), snap(), req()).name is None)
+blocked_own = d(policy(blocked={"cleo"}), snap(entry={"name": "Cleo", "assigned": True}), req())
+check("a blocked own name is not kept ...", blocked_own.name != "Cleo", str(blocked_own))
+blocked_run = d(policy(blocked={"cleo"}), snap(entry={"name": "Cleo", "assigned": True}),
+                req(running=True))
+check("... unless the process is running", blocked_run.name == "Cleo", str(blocked_run))
+check("a stored invalid name is not restored",
+      d(policy(), snap(entry={"name": "x y", "assigned": True}), req()).name != "x y")
+check("the same inputs and seed decide the same twice",
+      d(policy(), snap(), req(), "k") == d(policy(), snap(), req(), "k"))
+
+# -- pick(): seed, state, lock --------------------------------------------------
+def settings(tmp, **kw):
+    cfg = Path(tmp)
+    names = cfg / "names.txt"
+    names.write_text("\n".join(f"Name{c}" for c in "ABCDEFGHIJKL") + "\n")
+    return naming.Settings(cfg=cfg, names_file=names, **kw)
+
+
+def fresh_pick(seed):
+    with tempfile.TemporaryDirectory() as tmp:
+        return pick_name.pick(Request(cwd=tmp, session_id="s"), settings(tmp, seed=seed))
+
+
+a, b = fresh_pick("seven"), fresh_pick("seven")
+check("the same seed gives the same name twice, in process",
+      a.name and a.name == b.name and a.warnings == (), f"{a} {b}")
+check("another seed can differ", len({fresh_pick(str(i)).name for i in range(8)}) > 1)
+
+with tempfile.TemporaryDirectory() as tmp:
+    st = settings(tmp, seed="s", lock_timeout=0.3)
+    r = pick_name.pick(Request(cwd=tmp, session_id="s-1"), st)
+    check("pick remembers the session's name", memory.remembered("s-1", st.cfg) == r.name)
+    check("and asking again returns it", pick_name.pick(Request(cwd=tmp, session_id="s-1"), st).name == r.name)
+    release = threading.Event()
+    got = threading.Event()
+
+    def holder():
+        with memory.locked(st.cfg):
+            got.set()
+            release.wait(5)
+
+    t = threading.Thread(target=holder)
+    t.start()
+    got.wait(2)
+    start = time.monotonic()
+    try:
+        pick_name.pick(Request(cwd=tmp, session_id="s-2"), st)
+        busy = False
+    except pick_name.Busy:
+        busy = True
+    took = time.monotonic() - start
+    release.set()
+    t.join()
+    check("a held lock raises Busy within the timeout", busy and 0.2 <= took < 2.0, f"{busy} {took:.2f}s")
+    check("and nothing was remembered for the one that gave up",
+          memory.remembered("s-2", st.cfg) is None)
+
+check("the module reads no environment at import",
+      not any(hasattr(pick_name, n) for n in ("cfg", "state", "rng")))
+
+if failures:
+    print(f"\n{len(failures)} failing")
+    sys.exit(1)
+print("\nall passing")

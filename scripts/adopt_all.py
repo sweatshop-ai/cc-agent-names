@@ -190,7 +190,7 @@ def main():
 def adopt(dry=False, quiet=False):
     """Rename every live session that still has a machine name; returns what was
     renamed as (session id, old name, new name)."""
-    policy = naming.Policy.load(cfg)
+    policy = naming.Policy.load(naming.Settings.from_env(cfg=cfg))
     done = []
     skipped = 0
     # Live sessions only: a peer file its session left behind has nobody to

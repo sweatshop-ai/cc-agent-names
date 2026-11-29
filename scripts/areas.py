@@ -26,8 +26,8 @@ from pathlib import Path
 
 
 def path_of(state):
-    """Where areas.json lives: `CAN_AREAS`, like `CAN_NAMES`, can point elsewhere."""
-    return Path(os.environ.get("CAN_AREAS") or (Path(state) / "areas.json"))
+    """Where areas.json lives by default; `naming.Settings.areas_file` can point elsewhere."""
+    return Path(state) / "areas.json"
 
 
 def load_raw(path):
