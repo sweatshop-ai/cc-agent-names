@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""The SessionStart hook calls pick() in process: what the picker says reaches the
+session, and a picker that fails never blocks it.
+
+Run: python3 tests/test_adapters.py
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+HOOK = ROOT / "hooks" / "session_start_name.py"
+
+failures = []
+
+
+def check(label, condition, detail=""):
+    print(f"{'ok  ' if condition else 'FAIL'} {label}{'' if condition else '  -- ' + detail}")
+    if not condition:
+        failures.append(label)
+
+
+for var in ("CAN_NAMES", "CAN_BLOCKLIST", "CAN_AREAS", "CAN_NAME", "CAN_SEED"):
+    os.environ.pop(var, None)
+
+BREAK = tempfile.TemporaryDirectory()
+Path(BREAK.name, "sitecustomize.py").write_text(
+    "import importlib.abc, importlib.util, sys\n"
+    "class Wrap(importlib.abc.MetaPathFinder):\n"
+    "    def find_spec(self, name, path, target=None):\n"
+    "        if name != 'pick_name':\n"
+    "            return None\n"
+    "        sys.meta_path.remove(self)\n"
+    "        spec = importlib.util.find_spec(name)\n"
+    "        load = spec.loader.exec_module\n"
+    "        def exec_module(module):\n"
+    "            load(module)\n"
+    "            def broken(*a, **k):\n"
+    "                raise RuntimeError('the picker broke')\n"
+    "            module.pick = broken\n"
+    "        spec.loader.exec_module = exec_module\n"
+    "        return spec\n"
+    "sys.meta_path.insert(0, Wrap())\n")
+
+
+def sleeper():
+    proc = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    stat = Path(f"/proc/{proc.pid}/stat").read_text()
+    return proc, stat[stat.rindex(")") + 2:].split()[19]
+
+
+def peer(cfg, proc, start, sid, name, source):
+    path = cfg / "sessions" / f"{proc.pid}.json"
+    path.write_text(json.dumps({"pid": proc.pid, "sessionId": sid, "cwd": "/tmp/proj",
+                                "kind": "interactive", "name": name, "nameSource": source,
+                                "procStart": start}))
+    return path
+
+
+def run_hook(env_extra, other_holder=None, broken=False):
+    """Run the hook for a derived-label session; returns (rc, stdout, name in its peer file)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = Path(tmp) / "cfg"
+        (cfg / "agent-names").mkdir(parents=True)
+        (cfg / "sessions").mkdir()
+        (cfg / "agent-names" / "names.txt").write_text("Anna\nBea\nCleo\n")
+        procs = []
+        try:
+            mine, start = sleeper()
+            procs.append(mine)
+            path = peer(cfg, mine, start, "s-h", "derived-label", "derived")
+            if other_holder:
+                other, ostart = sleeper()
+                procs.append(other)
+                (cfg / "sessions" / f"{other.pid}.json").write_text(json.dumps(
+                    {"pid": other.pid, "sessionId": "s-other", "cwd": "/tmp/else",
+                     "kind": "interactive", "name": other_holder, "nameSource": "user",
+                     "procStart": ostart}))
+            env = dict(os.environ, CLAUDE_CONFIG_DIR=str(cfg), HOME=tmp, **env_extra)
+            if broken:
+                env["PYTHONPATH"] = BREAK.name
+            out = subprocess.run([sys.executable, str(HOOK)], capture_output=True, text=True,
+                                 timeout=30, env=env, input=json.dumps(
+                                     {"session_id": "s-h", "hook_event_name": "SessionStart",
+                                      "cwd": "/tmp/proj"}))
+            return out.returncode, out.stdout, json.loads(path.read_text())["name"]
+        finally:
+            for proc in procs:
+                proc.kill()
+                proc.wait()
+
+
+rc, stdout, name = run_hook({"CAN_NAME": "James"}, other_holder="James")
+context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"] if stdout.strip() else ""
+check("a resident's clash with a live session reaches the session's context",
+      rc == 0 and name == "James" and "James is held by a live session" in context,
+      f"{rc} {name!r} {stdout!r}")
+rc, stdout, name = run_hook({"CAN_NAME": "James"})
+context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"] if stdout.strip() else ""
+check("and a resident nobody else holds is told its name with no warning",
+      name == "James" and "Your name in this session is James" in context
+      and "held by" not in context, f"{name!r} {stdout!r}")
+
+rc, stdout, name = run_hook({}, broken=True)
+check("a picker that raises does not block the session: exit 0, no output, label kept",
+      rc == 0 and stdout.strip() == "" and name == "derived-label", f"{rc} {stdout!r} {name!r}")
+rc, stdout, name = run_hook({})
+check("and the same session is named once the picker works",
+      rc == 0 and name in ("Anna", "Bea", "Cleo"), f"{rc} {name!r}")
+
+if failures:
+    print(f"\n{len(failures)} failing")
+    sys.exit(1)
+print("\nall passing")

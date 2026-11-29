@@ -169,24 +169,23 @@ def adopt(path, rec):
     Only `derived`/`auto`/`collision` names are replaced. A name you set with
     /rename reports `nameSource: "user"` and is never touched.
     """
-    policy = naming.Policy.load(naming.Settings.from_env(cfg=config_dir()))
+    import pick_name      # only the adoption path pays for it, not every render
+    settings = naming.Settings.from_env(cfg=config_dir())
+    policy = naming.Policy.load(settings)
     running = memory.ran_as(rec)
     if not naming.needs_name(rec, policy, running=running):
         return ""
     # The session's own directory and id, not this process's: the statusline
     # renders constantly, and without them every render picks again from scratch
     # -- which is how a session ends up answering to a different name each time.
-    env = dict(os.environ, CAN_CWD=rec.get("cwd") or os.getcwd(),
-               CAN_SESSION=rec.get("sessionId") or "",
-               CAN_PID=str(rec.get("pid") or ""), CAN_PROCSTART=str(rec.get("procStart") or ""))
-    if running:
-        env["CAN_RUNNING"] = "1"       # this process already holds a name: keep it
+    request = pick_name.Request(
+        cwd=rec.get("cwd") or os.getcwd(), session_id=rec.get("sessionId") or "",
+        pid=str(rec.get("pid") or ""), procstart=str(rec.get("procStart") or ""),
+        running=running,               # this process already holds a name: keep it
+        fixed=settings.name)
     try:
-        chosen = subprocess.run(
-            [sys.executable, str(Path(__file__).resolve().parent / "pick_name.py")],
-            capture_output=True, text=True, timeout=5, env=env,
-        ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
+        chosen = pick_name.pick(request, settings).name
+    except Exception:                  # Busy, or anything else: the render goes on unnamed
         return ""
     if not chosen:
         return ""

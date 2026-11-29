@@ -284,5 +284,5 @@ def release(name, cfg=None):
                 return
             m.held.pop(name, None)
             m.save_held()
-    except OSError:
+    except (OSError, Busy):
         pass

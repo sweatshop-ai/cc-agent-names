@@ -41,16 +41,14 @@ import random
 import subprocess
 import sys
 import time
-from pathlib import Path
 from typing import NamedTuple
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import areas  # noqa: E402
-import memory  # noqa: E402
-import naming  # noqa: E402
-import registry  # noqa: E402
-from memory import Busy  # noqa: E402,F401  (re-exported: what `pick` raises)
-from naming import base_name  # noqa: E402
+import areas
+import memory
+import naming
+import registry
+from memory import Busy  # noqa: F401  (re-exported: what `pick` raises)
+from naming import base_name
 
 
 @dataclasses.dataclass(frozen=True)

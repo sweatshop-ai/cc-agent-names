@@ -149,6 +149,11 @@ with tempfile.TemporaryDirectory() as tmp:
     check("and nothing was remembered for the one that gave up",
           memory.remembered("s-2", st.cfg) is None)
 
+libraries = [ROOT / "scripts" / f"{n}.py"
+             for n in ("naming", "memory", "registry", "areas", "blocklist", "pick_name")]
+check("library modules do not edit sys.path; entry points do",
+      not any("sys.path.insert" in p.read_text() for p in libraries),
+      str([p.name for p in libraries if "sys.path.insert" in p.read_text()]))
 check("the module reads no environment at import",
       not any(hasattr(pick_name, n) for n in ("cfg", "state", "rng")))
 
