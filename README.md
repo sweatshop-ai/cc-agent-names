@@ -352,6 +352,37 @@ Writing `name` into `~/.claude/sessions/<pid>.json` directly still works until
 the next prompt: a name that is not on the roster and not assigned looks like
 Claude Code's own label, and the hook replaces it.
 
+## Codex sessions
+
+`scripts/codex_session.py` gives an OpenAI Codex session a name from the same
+roster and registry, so a Codex session and a Claude Code session never share
+one. It is Linux-only: it finds the Codex process through `/proc`.
+
+On `SessionStart` it reserves a name and prints it for Codex to read; on
+`SessionEnd` it releases it. The record is `sessions/codex-<pid>-<session id>.json`
+in the Claude config directory, so `agent-name` and the status line see it like
+any other peer. A session id outside `[A-Za-z0-9_-]{1,128}`, a hook with no
+Codex ancestor, and a Codex process that has already exited each print one line
+to stderr and exit 1, with no traceback and no file written.
+
+Wire it in `~/.codex/hooks.json`, with the path of your installed plugin in
+place of `<plugin dir>`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command",
+      "command": "python3 <plugin dir>/scripts/codex_session.py"}]}],
+    "SessionEnd": [{"hooks": [{"type": "command",
+      "command": "python3 <plugin dir>/scripts/codex_session.py"}]}]
+  }
+}
+```
+
+With a checkout, `<plugin dir>` is `~/path/to/cc-agent-names`. An optional first
+argument is the Codex pid and an optional second a preferred name, used when it
+is free.
+
 ## Customising
 
 Everything user-editable lives in `~/.claude/agent-names/`:

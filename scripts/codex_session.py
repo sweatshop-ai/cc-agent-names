@@ -67,13 +67,23 @@ def update(event, sid, cwd, pid, preferred=None):
         return name
 
 
-if __name__ == "__main__":
-    payload = json.load(sys.stdin)
+def main(argv, stdin):
+    payload = json.load(stdin)
     event = payload["hook_event_name"]
-    if event in ("SessionStart", "SessionEnd"):
-        pid = int(sys.argv[1]) if len(sys.argv) > 1 else codex_pid()
-        preferred = sys.argv[2] if len(sys.argv) > 2 else None
+    if event not in ("SessionStart", "SessionEnd"):
+        return 0
+    try:
+        pid = int(argv[0]) if argv else codex_pid()
+        preferred = argv[1] if len(argv) > 1 else None
         name = update(event, payload["session_id"], payload["cwd"], pid, preferred)
-        if name:
-            print(f"Your shared agent name for this Codex session is {name}. "
-                  "Use it when identifying yourself to other agents.")
+    except (ValueError, RuntimeError) as err:
+        print(f"codex_session: {err}", file=sys.stderr)
+        return 1
+    if name:
+        print(f"Your shared agent name for this Codex session is {name}. "
+              "Use it when identifying yourself to other agents.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:], sys.stdin))
