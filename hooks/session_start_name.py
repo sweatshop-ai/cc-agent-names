@@ -31,6 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import agent_name  # noqa: E402
 import areas  # noqa: E402
+import blocklist  # noqa: E402
 import registry  # noqa: E402
 
 # Claude Code writes the peer file at startup; the hook can win the race.
@@ -196,6 +197,11 @@ def main():
     # CAN_NAME in the session's environment fixes its name, like an assigned one.
     fixed = (os.environ.get("CAN_NAME") or "").strip()
     assigned = agent_name.assigned(session_id, CFG)
+    # A fixed or assigned name that is now blocked is neither handed out nor
+    # announced to the model; the picker refuses it too.
+    blocked = blocklist.load(CFG)
+    if any(n and blocklist.is_blocked(n, blocked) for n in (fixed, assigned)):
+        return
     if not replaceable(rec, pool, assigned, fixed):
         # Already named -- by /rename, by us on an earlier start, by us on an
         # earlier prompt, or from outside with `agent-name set`. Tell the session

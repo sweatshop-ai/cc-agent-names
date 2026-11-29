@@ -198,6 +198,28 @@ check("CAN_NAME naming an unblocked name still holds",
       pick_in(c, "s-r3", {"CAN_NAME": "Bo"}) == "Bo")
 c.close()
 
+# --- the hook never announces a blocked CAN_NAME or assigned name -------------
+
+def hook_out(c, sid, env_extra=None, peer_name="Anna"):
+    peer = c.cfg / "sessions" / "5151.json"
+    peer.write_text(json.dumps({"pid": os.getpid(), "sessionId": sid, "cwd": c.cwd,
+                                "kind": "interactive", "name": peer_name}))
+    r = subprocess.run([sys.executable, str(HOOK)], env=dict(c.env, **(env_extra or {})),
+                       capture_output=True, text=True, timeout=30,
+                       input=json.dumps({"session_id": sid, "hook_event_name": "SessionStart",
+                                         "cwd": c.cwd}))
+    return r.stdout
+
+
+c = Cfg(roster=["Anna", "Bo"], blocked=["Anna"])
+check("the hook does not announce a blocked CAN_NAME",
+      "Anna" not in hook_out(c, "s-h1", {"CAN_NAME": "Anna"}))
+c.close()
+
+c = Cfg(roster=["Anna", "Bo"], blocked=["Anna"])
+c.write("sessions.json", {"s-h2": {"name": "Anna", "assigned": True, "last_used": int(time.time())}})
+check("the hook does not announce a blocked assigned name", "Anna" not in hook_out(c, "s-h2"))
+c.close()
 
 print()
 if failures:
