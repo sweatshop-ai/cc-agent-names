@@ -5,7 +5,7 @@
 
     {"areas": {
       "acme/bolt": {"paths": ["~/Projects/acme*/clients/bolt"],
-                            "roster": ["Dmitri", "Leila", "Tomas"]}
+                      "roster": ["Dmitri", "Leila", "Tomas"]}
     }}
 
 A session belongs to an area when its directory is a path glob of the area or

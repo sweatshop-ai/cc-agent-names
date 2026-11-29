@@ -120,7 +120,7 @@ class Laptop:
 
 
 BOLT = {"acme/bolt": {"paths": ["~/Projects/acme*/clients/bolt"],
-                               "roster": ["Dmitri", "Leila", "Tomas"]}}
+                       "roster": ["Dmitri", "Leila", "Tomas"]}}
 WORKTREES = ["Projects/acme/clients/bolt",
              "Projects/acme-wt-chiara/clients/bolt",
              "Projects/acme-wt-bf/clients/bolt/blog"]
@@ -175,7 +175,7 @@ lap.close()
 # --- deepest match wins, and the rest stays per project -----------------------
 
 lap = Laptop(dict(BOLT, acme={"paths": ["~/Projects/acme*"],
-                                      "roster": ["Amir", "Yuki"]}))
+                              "roster": ["Amir", "Yuki"]}))
 bolt = lap.start(lap.path("Projects/acme-wt-bf/clients/bolt"))
 docs = lap.start(lap.path("Projects/acme-wt-bf/docs"))
 check("a client folder beats the repo family it lives in",
@@ -375,11 +375,11 @@ except ValueError:
 got = proposal.get("areas") or {}
 check("the migration prints an areas.json proposal",
       out.returncode == 0 and set(got) == {"acme", "acme/clients/bolt",
-                                           "notes-tool"},
+                                          "notes-tool"},
       f"exit {out.returncode}, areas {sorted(got)}, stderr {out.stderr[:200]}")
 check("a repo family covers its main checkout and every worktree beside it",
       got.get("acme", {}).get("paths") == ["~/Projects/acme",
-                                                  "~/Projects/acme-*"],
+                                              "~/Projects/acme-*"],
       str(got.get("acme")))
 check("its roster is the main checkout's name, then the most recent, three at most",
       got.get("acme", {}).get("roster") == ["Dmitri", "Amir", "Fatima"],
@@ -467,7 +467,7 @@ waiting = [lap.start(lap.path(WORKTREES[0])), lap.start(lap.path(WORKTREES[1]))]
 # Two free roster names: a picker that forgets what it proposed gives both
 # sessions the first one, every time.
 WAITING = {"acme/bolt": dict(BOLT["acme/bolt"],
-                                     roster=BOLT["acme/bolt"]["roster"] + ["Ines", "Omar"])}
+                                roster=BOLT["acme/bolt"]["roster"] + ["Ines", "Omar"])}
 lap.areas_file.write_text(json.dumps({"areas": WAITING}, indent=1))
 for f in ("projects.json", "sessions.json", "reservations.json"):
     (lap.cfg / "agent-names" / f).unlink(missing_ok=True)
