@@ -45,12 +45,10 @@ class CodexSession(unittest.TestCase):
         proc.kill()
         proc.wait()
 
-    def hook(self, event, sid=SID, pid=None, preferred=None, env=None, exe=None):
+    def hook(self, event, sid=SID, pid=None, env=None, exe=None):
         args = [exe or sys.executable, str(SCRIPT)]
         if pid is not False:
             args.append(str(pid or self.codex.pid))
-            if preferred:
-                args.append(preferred)
         payload = {"hook_event_name": event, "session_id": sid, "cwd": "/tmp/project"}
         return subprocess.run(args, input=json.dumps(payload), text=True,
                               capture_output=True, env=env or self.env, timeout=30)
@@ -83,9 +81,41 @@ class CodexSession(unittest.TestCase):
         b = json.loads(self.record("other-session", other.pid).read_text())["name"]
         self.assertEqual({a, b}, {"Anna", "Bert"})
 
-    def test_preferred_name_is_taken_when_free(self):
-        self.hook("SessionStart", preferred="Bert")
-        self.assertEqual(json.loads(self.record().read_text())["name"], "Bert")
+    def test_a_resumed_session_gets_its_name_back(self):
+        self.hook("SessionStart")
+        first = json.loads(self.record().read_text())["name"]
+        self.hook("SessionEnd")
+        # A new Codex process, the same Codex session id, and the other name
+        # was taken meanwhile by nobody: stickiness must still return `first`.
+        again = self._other()
+        self.hook("SessionStart", pid=again.pid)
+        self.assertEqual(json.loads(self.record(pid=again.pid).read_text())["name"], first)
+        remembered = json.loads((self.cfg / "agent-names" / "sessions.json").read_text())
+        self.assertEqual(remembered[SID]["name"], first)
+
+    def test_a_work_area_roster_applies_to_codex(self):
+        self.roster.write_text("Anna\nBert\nCleo\n", encoding="utf-8")
+        area = self.tmp / "client"
+        area.mkdir()
+        (self.cfg / "agent-names").mkdir()
+        (self.cfg / "agent-names" / "areas.json").write_text(json.dumps(
+            {"areas": {"client": {"paths": [str(area)], "roster": ["Cleo"]}}}))
+        payload = {"hook_event_name": "SessionStart", "session_id": SID, "cwd": str(area)}
+        r = subprocess.run([sys.executable, str(SCRIPT), str(self.codex.pid)],
+                           input=json.dumps(payload), text=True, capture_output=True,
+                           env=self.env, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(self.record().read_text())["name"], "Cleo")
+
+    def test_without_proc_it_says_linux_only(self):
+        code = ("import sys; sys.path.insert(0, %r); import codex_session as c, io\n"
+                "c.PROC = '/nonexistent-proc'\n"
+                "sys.exit(c.main([], io.StringIO('{}')))\n") % str(ROOT / "scripts")
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                           env=self.env, timeout=30)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Linux only", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
 
     def test_end_releases_the_name(self):
         self.hook("SessionStart")
@@ -129,6 +159,36 @@ class CodexSession(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("no longer live", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
+
+    def test_malformed_input_is_a_one_line_error(self):
+        for raw in ("not json", "{}", '{"hook_event_name": "SessionStart"}'):
+            with self.subTest(raw=raw):
+                r = subprocess.run([sys.executable, str(SCRIPT), str(self.codex.pid)],
+                                   input=raw, text=True, capture_output=True,
+                                   env=self.env, timeout=30)
+                self.assertEqual(r.returncode, 1)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
+
+    def test_a_name_held_by_a_claude_session_is_not_handed_out(self):
+        (self.cfg / "sessions" / f"{self.codex.pid}.json").write_text(json.dumps({
+            "pid": self.codex.pid, "sessionId": "claude-one", "cwd": "/tmp/p",
+            "procStart": self._start(self.codex.pid), "kind": "interactive",
+            "entrypoint": "sdk", "name": "Anna"}))
+        self.hook("SessionStart", pid=self._other().pid)
+        # The record above makes Anna taken; the only free name is Bert.
+        made = list((self.cfg / "sessions").glob("codex-*.json"))
+        self.assertEqual(json.loads(made[0].read_text())["name"], "Bert")
+
+    def _other(self):
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        self.addCleanup(self._stop, proc)
+        return proc
+
+    @staticmethod
+    def _start(pid):
+        text = Path(f"/proc/{pid}/stat").read_text()
+        return text[text.rindex(")") + 2:].split()[19]
 
     def test_the_codex_ancestor_is_found_when_no_pid_is_given(self):
         fake = self.tmp / "codex"

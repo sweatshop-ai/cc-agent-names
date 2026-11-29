@@ -356,34 +356,40 @@ Claude Code's own label, and the hook replaces it.
 
 `scripts/codex_session.py` gives an OpenAI Codex session a name from the same
 roster and registry, so a Codex session and a Claude Code session never share
-one. It is Linux-only: it finds the Codex process through `/proc`.
+one. The name comes from the same chooser the Claude hook runs, so
+[work areas](#names-per-work-area), `CAN_NAME` and a session's remembered name
+apply to Codex too. **Linux only**: it finds the Codex process through `/proc`,
+and on a system without it the hook exits 1 with `Linux only (needs /proc)`.
 
 On `SessionStart` it reserves a name and prints it for Codex to read; on
 `SessionEnd` it releases it. The record is `sessions/codex-<pid>-<session id>.json`
 in the Claude config directory, so `agent-name` and the status line see it like
 any other peer. A session id outside `[A-Za-z0-9_-]{1,128}`, a hook with no
-Codex ancestor, and a Codex process that has already exited each print one line
-to stderr and exit 1, with no traceback and no file written.
+Codex ancestor, a Codex process that has already exited and input the hook
+cannot read each print one line to stderr and exit 1, with no file written.
 
-Wire it in `~/.codex/hooks.json`, with the path of your checkout or installed
-plugin in place of `~/path/to/cc-agent-names`:
+Wire it in `~/.codex/hooks.json`:
 
 ```json
 {
   "hooks": {
     "SessionStart": [{"hooks": [{"type": "command",
-      "command": "python3 -B ~/path/to/cc-agent-names/scripts/codex_session.py",
+      "command": "sh -c 'exec python3 -B ~/path/to/cc-agent-names/scripts/codex_session.py'",
       "timeout": 5}]}],
     "SessionEnd": [{"hooks": [{"type": "command",
-      "command": "python3 -B ~/path/to/cc-agent-names/scripts/codex_session.py",
+      "command": "sh -c 'exec python3 -B ~/path/to/cc-agent-names/scripts/codex_session.py'",
       "timeout": 5}]}]
   }
 }
 ```
 
-An optional first
-argument is the Codex pid and an optional second a preferred name, used when it
-is free.
+Point `~/path/to/cc-agent-names` at a git checkout of this repository: that path
+does not change when the plugin updates. The installed plugin sits in a
+directory named after its version
+(`~/.claude/plugins/cache/<marketplace>/agent-names/<version>`), which a plugin
+update replaces; if you point the hook there, edit both paths after every
+update. The `sh -c` wrapper makes the shell expand `~` whatever way Codex starts
+the command.
 
 ## Customising
 
