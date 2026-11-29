@@ -151,6 +151,8 @@ def context(name):
 
 
 def emit(name, event="SessionStart"):
+    if not naming.valid(name):
+        return                # a name another tool wrote is not echoed to the model
     json.dump({"hookSpecificOutput": {
         "hookEventName": event,
         "additionalContext": context(name),
@@ -194,8 +196,10 @@ def main():
     # A blocked CAN_NAME is refused, as the picker refuses it. A blocked assigned
     # name is dropped: the picker names the session otherwise.
     blocked = blocklist.load(CFG)
-    if fixed and blocklist.is_blocked(fixed, blocked):
-        return
+    if fixed and (blocklist.is_blocked(fixed, blocked) or not naming.valid(fixed)):
+        return                # refused: a blocked or invalid CAN_NAME is not a name
+    if assigned and not naming.valid(assigned):
+        assigned = None       # stored before names were validated, or by hand
     if assigned and blocklist.is_blocked(assigned, blocked):
         if rec.get("name") == assigned:
             return        # running on it: left alone, and never told a blocked name

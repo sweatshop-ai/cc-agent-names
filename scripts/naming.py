@@ -6,12 +6,13 @@ and answers every question the picker, the hook, the status line and
 `adopt_all` used to answer for themselves from the same three files:
 
     pool             the names that may be handed out, in roster order
-    allowed(name)    not blocked (a suffixed `Anna-2` is Anna's)
+    allowed(name)    valid and not blocked (a suffixed `Anna-2` is Anna's)
     ours(name)       allowed, and on the roster, on an area roster, or suffixed
                      off one: a name this plugin could have given
     area_for(cwd)    the work area covering a directory, its roster minus the
                      blocked names
     residents        names kept for sessions started with CAN_NAME (none yet)
+    valid(name)      the one test a name passes before a model may see it
 
 `blocklist.py` and `areas.py` stay as the readers of their files.
 """
@@ -21,6 +22,31 @@ from pathlib import Path
 import areas
 import blocklist
 from blocklist import base_name  # noqa: F401  (re-exported: the one definition)
+
+# The longest a name may be, and the longest a roster entry may be: an overflow
+# suffix (`-2` to `-999`) adds at most four characters.
+MAX_NAME = 32
+MAX_ROSTER_NAME = 28
+
+
+def valid(name):
+    """Whether a name may be shown to a model and written into a record.
+
+    The first character is a letter, the rest are letters, decimal digits,
+    underscore or hyphen, at most 32 in all. Unicode letters pass (`Zoë`);
+    superscripts and other numerals that are not decimal digits do not. No
+    whitespace, quotes, braces, colons, newlines or control characters, so a
+    name can never carry a sentence into a prompt.
+    """
+    if not isinstance(name, str) or not 1 <= len(name) <= MAX_NAME:
+        return False
+    return name[0].isalpha() and all(c.isalpha() or c.isdecimal() or c in "_-" for c in name)
+
+
+def roster_name(name):
+    """A name a roster may hold: valid, with room left for an overflow suffix."""
+    return valid(name) and len(name) <= MAX_ROSTER_NAME
+
 
 BUNDLED = Path(__file__).resolve().parent.parent / "data" / "names.txt"
 
@@ -39,7 +65,8 @@ def _roster(path):
         with Path(path).open(encoding="utf-8") as fh:
             for line in fh:
                 name = line.strip()
-                if name and not name.startswith("#") and name not in seen:
+                if (name and not name.startswith("#") and name not in seen
+                        and roster_name(name)):
                     seen.add(name)
                     out.append(name)
     except OSError:
@@ -68,13 +95,16 @@ class Policy:
         roster = _roster(names if names is not None else names_path(cfg))
         pool = [n for n in roster if not blocklist.is_blocked(n, blocked)]
         table = areas.load(areas_file if areas_file is not None else areas.path_of(state))
+        table = {k: dict(a, roster=[n for n in a["roster"] if roster_name(n)])
+                 for k, a in table.items()}
         return cls(pool, blocked, table)
 
     def is_blocked(self, name):
         return blocklist.is_blocked(name, self.blocked)
 
     def allowed(self, name):
-        return not self.is_blocked(name)
+        """Valid, and not blocked."""
+        return valid(name) and not self.is_blocked(name)
 
     def ours(self, name):
         """A name this plugin could have handed out, and may still.

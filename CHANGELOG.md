@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Names are validated before a model can see them**: a name is a letter
+  followed by letters, digits, `_` or `-`, at most 32 characters (Unicode names
+  such as `Zoë` pass). A roster or area line that is invalid or longer than 28
+  characters is dropped; `agent-name set`, `CAN_NAME`, a name restored from the
+  state files, a name in a peer record and the name either hook tells the session
+  are refused when invalid, so a line in a roster can no longer put a sentence
+  into a session's context. `agent-name set` exits 1 and remembers nothing.
 - **`registry` has a public process interface**: `process(pid)`, `ancestors(pid)`
   and `sessions_of(pid)` (every live record under a pid, Claude and Codex). The
   Codex hook no longer calls the module's private functions, and a test fails if

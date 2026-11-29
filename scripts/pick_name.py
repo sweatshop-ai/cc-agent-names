@@ -226,8 +226,8 @@ def main():
         blocked = policy.blocked
         pool = policy.pool
         fixed = (os.environ.get("CAN_NAME") or "").strip()
-        if fixed and blocklist.is_blocked(fixed, blocked):
-            return                                 # a resident's blocked name is refused
+        if fixed and not policy.allowed(fixed):
+            return                           # a resident's blocked or invalid name is refused
 
         projects_file = state / "projects.json"
         projects = load_map(projects_file)
@@ -264,7 +264,8 @@ def main():
         # Editing a name out of names.txt is how you retire it, and blocklist.txt
         # is how you keep one out of a roster you do not own. A preference
         # recorded before that must not resurrect it.
-        if remembered and (remembered not in pool or blocklist.is_blocked(remembered, blocked)):
+        if remembered and (remembered not in pool or blocklist.is_blocked(remembered, blocked)
+                           or not naming.valid(remembered)):
             remembered = None
         # Every name another project has claimed, so a new project starts with
         # an identity of its own rather than borrowing one already in use.
@@ -282,7 +283,9 @@ def main():
         # A running session is the exception: it is handed back its own name,
         # blocked or not, never a new one.
         running = bool(os.environ.get("CAN_RUNNING"))
-        if mine and blocklist.is_blocked(mine, blocked):
+        if mine and not naming.valid(mine):
+            mine = None                  # stored before names were validated, or by hand
+        elif mine and blocklist.is_blocked(mine, blocked):
             if not running:
                 mine = None
         elif mine and (not entry.get("assigned") and base_name(mine) not in pool
@@ -326,6 +329,9 @@ def main():
             chosen = suffixed(pool, taken, blocked)
         else:
             return                                 # nothing to hand out
+
+        if not naming.valid(chosen):
+            return                                 # an overflow suffix cannot make one, but a gate is a gate
 
         if per_project and remembered == chosen:
             projects[key]["last_used"] = int(now)

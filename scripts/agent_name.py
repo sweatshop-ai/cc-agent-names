@@ -6,7 +6,8 @@
     agent-name forget SESSION_ID     drop what this session was called
     agent-name areas --from-projects propose an areas.json from projects.json
 
-`set` refuses a name on `blocklist.txt` (exit 1, nothing remembered).
+`set` refuses a name on `blocklist.txt` or one that is not a valid name
+(`naming.valid`): exit 1, nothing remembered.
 
 The boss names a worker this way, and agentview names a conversation it is
 about to resume. The name need not be on the roster. An assigned name is
@@ -37,6 +38,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import areas  # noqa: E402
 import blocklist  # noqa: E402
+import naming  # noqa: E402
 import registry  # noqa: E402
 
 
@@ -251,6 +253,10 @@ def main(argv):
     cmd, args = (argv[0] if argv else ""), argv[1:]
     if cmd == "set" and len(args) == 2 and args[1].strip():
         name = args[1].strip()
+        if not naming.valid(name):
+            print(f"agent-name: {name!r} is not a valid name (a letter, then letters, "
+                  f"digits, _ or -, at most {naming.MAX_NAME} characters)", file=sys.stderr)
+            return 1
         if blocklist.is_blocked(name, blocklist.load(registry.config_dir())):
             print(f"agent-name: {name} is on the blocklist "
                   f"({blocklist.path_of(registry.config_dir())})", file=sys.stderr)

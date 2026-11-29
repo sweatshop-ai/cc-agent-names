@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 
+import naming
 import registry
 
 PROC = "/proc"
@@ -93,7 +94,7 @@ def main(argv, stdin):
             subprocess.SubprocessError) as err:
         print(f"codex_session: {type(err).__name__}: {err}", file=sys.stderr)
         return 1
-    if name:
+    if name and naming.valid(name):
         print(f"Your shared agent name for this Codex session is {name}. "
               "Use it when identifying yourself to other agents.")
     return 0
