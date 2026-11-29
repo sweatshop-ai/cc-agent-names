@@ -35,7 +35,8 @@ class CodexSession(unittest.TestCase):
         self.roster.write_text("Anna\nBert\n", encoding="utf-8")
         self.env = {**os.environ, "CLAUDE_CONFIG_DIR": str(self.cfg),
                     "CAN_NAMES": str(self.roster)}
-        self.env.pop("CAN_NAME", None)
+        for var in ("CAN_NAME", "CAN_AREAS", "CAN_CWD", "CAN_SESSION"):
+            self.env.pop(var, None)
         # A live stand-in for the Codex process.
         self.codex = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
         self.addCleanup(self._stop, self.codex)
@@ -144,12 +145,57 @@ class CodexSession(unittest.TestCase):
                 self.assertEqual(list((self.cfg / "sessions").iterdir()), [])
         self.assertFalse((self.cfg.parent / "escape.json").exists())
 
+    def _fake_proc(self, chain, comms):
+        """A /proc where `chain` is the ancestry of the hook, nearest first."""
+        proc = self.tmp / "fakeproc"
+        for i, pid in enumerate(chain):
+            ppid = chain[i + 1] if i + 1 < len(chain) else 0
+            d = proc / str(pid)
+            d.mkdir(parents=True)
+            (d / "stat").write_text(f"{pid} (x) S {ppid} " + " ".join(["0"] * 40))
+            (d / "comm").write_text(comms[i] + "\n")
+        (proc / "self").mkdir()
+        (proc / "self" / "stat").write_text("1 (x) S 0")
+        return proc
+
+    def _walk(self, proc, hook_ppid):
+        code = ("import sys, os; sys.path.insert(0, %r); import codex_session as c\n"
+                "c.PROC = %r; os.getppid = lambda: %d\n"
+                "try: print(c.codex_pid())\n"
+                "except RuntimeError as e: print('ERR', e)\n") % (
+                    str(ROOT / "scripts"), str(proc), hook_ppid)
+        return subprocess.run([sys.executable, "-c", code], capture_output=True,
+                              text=True, env=self.env, timeout=30).stdout.strip()
+
     def test_no_codex_ancestor_is_a_clear_error(self):
-        r = self.hook("SessionStart", pid=False)
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("No Codex ancestor", r.stderr)
+        proc = self._fake_proc([40, 30, 1], ["bash", "node", "systemd"])
+        self.assertIn("ERR No Codex ancestor", self._walk(proc, 40))
+        r = self.hook("SessionStart", pid=False, env={**self.env, "PATH": os.environ["PATH"]})
+        # The real tree: whatever it is, the outcome is a clean exit, never a traceback.
         self.assertNotIn("Traceback", r.stderr)
-        self.assertEqual(list((self.cfg / "sessions").iterdir()), [])
+
+    def test_codex_as_pid_1_is_found(self):
+        proc = self._fake_proc([40, 1], ["bash", "codex"])
+        self.assertEqual(self._walk(proc, 40), "1")
+
+    def test_a_codex_record_is_found_by_its_pid(self):
+        self.hook("SessionStart")
+        code = ("import sys; sys.path.insert(0, %r); import registry\n"
+                "r = registry.by_pid(%d); print(r and r['sessionId'])\n") % (
+                    str(ROOT / "scripts"), self.codex.pid)
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                             env=self.env, timeout=30).stdout.strip()
+        self.assertEqual(out, SID)
+
+    def test_two_starts_at_once_both_succeed(self):
+        procs = [subprocess.Popen([sys.executable, str(SCRIPT), str(self.codex.pid)],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True, env=self.env)
+                 for _ in range(4)]
+        payload = json.dumps({"hook_event_name": "SessionStart", "session_id": SID,
+                              "cwd": "/tmp/project"})
+        outs = [p.communicate(payload, timeout=30) for p in procs]
+        self.assertEqual([p.returncode for p in procs], [0] * 4, outs)
 
     def test_a_dead_codex_process_is_a_clear_error(self):
         pid = self.codex.pid

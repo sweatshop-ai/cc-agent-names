@@ -357,8 +357,9 @@ Claude Code's own label, and the hook replaces it.
 `scripts/codex_session.py` gives an OpenAI Codex session a name from the same
 roster and registry, so a Codex session and a Claude Code session never share
 one. The name comes from the same chooser the Claude hook runs, so
-[work areas](#names-per-work-area), `CAN_NAME` and a session's remembered name
-apply to Codex too. **Linux only**: it finds the Codex process through `/proc`,
+[work areas](#names-per-work-area) and a session's remembered name apply to
+Codex too; `CAN_NAME` does not, so a Codex session never takes a resident's
+name. **Linux only**: it finds the Codex process through `/proc`,
 and on a system without it the hook exits 1 with `Linux only (needs /proc)`.
 
 On `SessionStart` it reserves a name and prints it for Codex to read; on
@@ -378,10 +379,14 @@ Wire it in `~/.codex/hooks.json`:
       "timeout": 5}]}],
     "SessionEnd": [{"hooks": [{"type": "command",
       "command": "sh -c 'exec python3 -B ~/path/to/cc-agent-names/scripts/codex_session.py'",
-      "timeout": 5}]}]
+      "timeout": 3}]}]
   }
 }
 ```
+
+Codex runs a new hook only after you review and trust it: open `/hooks` in
+Codex once after editing the file and trust both entries, or no name is
+assigned. Codex limits a `SessionEnd` hook to 3 seconds.
 
 Point `~/path/to/cc-agent-names` at a git checkout of this repository: that path
 does not change when the plugin updates. The installed plugin sits in a
