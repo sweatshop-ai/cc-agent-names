@@ -30,7 +30,9 @@ Used as a CLI from shell scripts:
     registry.py by-pid PID      the record, or exit 1
     registry.py own             the record of the session this runs under
 
-As a library, besides `live`, `by_sid`, `by_pid`, `own` and `is_live`: `process(pid)` and `ancestors(pid)`
+As a library, besides `live`, `by_sid`, `by_pid`, `own` and `is_live`: `own_sessions(pid)`
+(every record of the session a process runs under, several when it is ambiguous),
+`process(pid)` and `ancestors(pid)`
 read /proc without a client having to parse it, and `sessions_of(pid)` lists
 every live record under one pid, Claude's `<pid>.json` and Codex's
 `codex-<pid>-<session id>.json` alike.
@@ -154,26 +156,43 @@ def _holds(rec, pid):
         return False
 
 
+def _files_of(pid, cfg):
+    """The records filed under this pid, Claude's and Codex's, in file-name order.
+
+    A file that vanishes or does not parse is left out; a file named for one pid
+    but written for another is too.
+    """
+    sessions = config_dir(cfg) / "sessions"
+    paths = [sessions / f"{pid}.json"] + sorted(sessions.glob(f"codex-{pid}-*.json"))
+    return [rec for rec in map(_read, paths) if rec is not None and _holds(rec, pid)]
+
+
 def sessions_of(pid, cfg=None, proc="/proc"):
     """Every live record held by this pid, in file-name order.
 
-    Claude Code's `<pid>.json` and a Codex hook's `codex-<pid>-<sid>.json` both
-    count, so a caller that finds two says so instead of choosing one.
+    Claude Code's `<pid>.json` and a Codex hook's `codex-<pid>-<session id>.json`
+    both count, so a caller that finds two says so instead of choosing one.
     """
     try:
         pid = int(pid)
     except (TypeError, ValueError):
         return []
-    sessions = config_dir(cfg) / "sessions"
-    paths = [sessions / f"{pid}.json"] + sorted(sessions.glob(f"codex-{pid}-*.json"))
-    found = []
-    for path in paths:
-        rec = _read(path)
-        if rec is None or not _holds(rec, pid):
-            continue                      # a file named for one pid, written for another
-        if is_live(rec, proc):
-            found.append(rec)
-    return found
+    return [rec for rec in _files_of(pid, cfg) if is_live(rec, proc)]
+
+
+def _belonging(pid, cfg, proc):
+    """The records that belong to the process running as this pid right now.
+
+    A record belongs when it is filed under the pid and its `procStart` is the
+    start time /proc shows, so a leftover file from an earlier owner of a reused
+    pid never does. Liveness beyond that (a terminal, a zombie) is not asked: the
+    caller is running below this process.
+    """
+    info = process(pid, proc)
+    if info is None:
+        return []
+    return [rec for rec in _files_of(pid, cfg)
+            if rec.get("procStart") and str(rec["procStart"]) == info["start"]]
 
 
 def by_sid(session_id, cfg=None, proc="/proc"):
@@ -193,27 +212,34 @@ def by_sid(session_id, cfg=None, proc="/proc"):
     return found
 
 
+def own_sessions(pid=None, cfg=None, proc="/proc", env=None):
+    """Every record of the session this process runs under (usually one).
+
+    The pid itself and then its parents are looked at, up to and including
+    pid 1, and the first pid with a record that belongs to it (see `_belonging`)
+    ends the walk: a hook, a tool call and a script it starts all sit somewhere
+    below their session's `claude` or `codex` process. Several records there
+    (two Codex threads under one app-server) are all returned. When nothing up
+    there has one, Claude Code's own `CLAUDE_CODE_SESSION_ID` is asked.
+    """
+    pid = os.getpid() if pid is None else int(pid)
+    for current in [pid] + ancestors(pid, proc):
+        found = _belonging(current, cfg, proc)
+        if found:
+            return found
+    sid = (os.environ if env is None else env).get("CLAUDE_CODE_SESSION_ID")
+    rec = by_sid(sid, cfg, proc) if sid else None
+    return [rec] if rec is not None else []
+
+
 def own(pid=None, cfg=None, proc="/proc", env=None):
     """The record of the session this process runs under, or None.
 
-    The parents are walked up to the first pid with a peer file: a hook, a
-    tool call and a script it starts all sit somewhere below their session's
-    `claude` process. When nothing up there has one, Claude Code's own
-    `CLAUDE_CODE_SESSION_ID` is asked.
+    None also when the answer is ambiguous (see `own_sessions`): it never picks
+    one of several.
     """
-    pid = os.getpid() if pid is None else int(pid)
-    for _ in range(32):
-        rec = by_pid(pid, cfg)
-        if rec is not None:
-            return rec
-        fields = _stat(pid, proc)
-        if not fields:
-            break
-        pid = int(fields[1])
-        if pid <= 1:
-            break
-    sid = (os.environ if env is None else env).get("CLAUDE_CODE_SESSION_ID")
-    return by_sid(sid, cfg, proc) if sid else None
+    found = own_sessions(pid, cfg, proc, env)
+    return found[0] if len(found) == 1 else None
 
 
 def _encode(cwd):
