@@ -239,6 +239,153 @@ check("sessions_of() answers an empty list for a pid with no record or a garbled
       and registry.sessions_of("x", cfg=w.cfg, proc=w.proc) == [])
 w.close()
 
+# --- own(): one rule for Claude and Codex records ------------------------------
+# A record belongs to a process when it is named for that pid, says that pid,
+# and its procStart is the process's start time now. own() looks at the pid and
+# then at each ancestor, pid 1 included, and stops at the first pid holding a
+# matching record: one is the answer, several are ambiguous (own() says None,
+# own_sessions() lists them).
+
+
+def codex_rec(w, pid, sid, start=1000, name="Cora", **over):
+    rec = {"pid": pid, "procStart": str(start), "sessionId": sid, "cwd": "/tmp/p",
+           "name": name, "kind": "codex", "entrypoint": "codex"}
+    rec.update(over)
+    (w.cfg / "sessions" / f"codex-{pid}-{sid}.json").write_text(json.dumps(rec))
+    return rec
+
+
+w = World()
+w.process(100, start=5000, tty=0)
+codex_rec(w, 100, "s-codex", start=5000)
+w.process(400, ppid=100)
+w.process(500, ppid=400)
+hit = registry.own(pid=500, cfg=w.cfg, proc=w.proc, env={})
+check("own() finds a Codex session above the process",
+      hit and hit["sessionId"] == "s-codex", repr(hit))
+
+codex_rec(w, 100, "s-codex-2", start=5000, name="Dora")
+check("own() with two Codex threads under one pid says None, never the newest",
+      registry.own(pid=500, cfg=w.cfg, proc=w.proc, env={}) is None)
+check("own_sessions() lists both",
+      sorted(r["sessionId"] for r in registry.own_sessions(pid=500, cfg=w.cfg, proc=w.proc, env={}))
+      == ["s-codex", "s-codex-2"])
+hit = registry.own(pid=500, cfg=w.cfg, proc=w.proc, env={"CLAUDE_CODE_SESSION_ID": "s-codex"})
+check("an ambiguous pid is not settled by the environment either",
+      hit is None, repr(hit))
+w.close()
+
+w = World()
+w.process(100, start=9999)                                 # pid 100 was reused
+w.peer(100, "s-stale", start=5000)                         # leftover Claude file
+w.process(500, ppid=100)
+check("own() ignores a leftover Claude file on a reused pid",
+      registry.own(pid=500, cfg=w.cfg, proc=w.proc, env={}) is None)
+codex_rec(w, 100, "s-codex", start=9999)
+hit = registry.own(pid=500, cfg=w.cfg, proc=w.proc, env={})
+check("a stale Claude <pid>.json does not win over the live Codex record",
+      hit and hit["sessionId"] == "s-codex", repr(hit))
+check("by-start-time: sessions_of agrees",
+      [r["sessionId"] for r in registry.sessions_of(100, cfg=w.cfg, proc=w.proc)] == ["s-codex"])
+w.close()
+
+w = World()
+w.process(100, start=9999)
+codex_rec(w, 100, "s-old", start=5000)                     # Codex record of the previous owner of pid 100
+w.process(500, ppid=100)
+check("own() ignores a Codex record whose start time differs",
+      registry.own(pid=500, cfg=w.cfg, proc=w.proc, env={}) is None)
+w.close()
+
+w = World()
+w.process(1, start=10, ppid=0)                             # a container: the session is pid 1
+w.peer(1, "s-init", start=10)
+w.process(500, ppid=1)
+hit = registry.own(pid=500, cfg=w.cfg, proc=w.proc, env={})
+check("own() reaches a session that is pid 1",
+      hit and hit["sessionId"] == "s-init", repr(hit))
+hit = registry.own(pid=1, cfg=w.cfg, proc=w.proc, env={})
+check("own(pid=1) answers the session at pid 1",
+      hit and hit["sessionId"] == "s-init", repr(hit))
+w.close()
+
+w = World()
+w.process(100, start=5000)
+w.peer(100, "s-gone", start=5000)
+w.process(500, ppid=100)
+path = w.cfg / "sessions" / "100.json"
+real_read = Path.read_text
+
+
+def vanishing(self, *a, **k):
+    if self == path:
+        path.unlink(missing_ok=True)                       # SessionEnd lands between listing and reading
+    return real_read(self, *a, **k)
+
+
+Path.read_text = vanishing
+try:
+    out = (registry.own(pid=500, cfg=w.cfg, proc=w.proc, env={}),
+           registry.sessions_of(100, cfg=w.cfg, proc=w.proc),
+           registry.live(cfg=w.cfg, proc=w.proc))
+    ok = out[0] is None and out[1] == [] and out[2] == []
+except Exception as exc:                                    # noqa: BLE001
+    ok, out = False, repr(exc)
+finally:
+    Path.read_text = real_read
+check("a record unlinked during the lookup is skipped, not an error", ok, repr(out))
+w.close()
+
+w = World()
+w.process(100, start=5000)
+w.peer(100, "s-claude", start=5000)
+codex_rec(w, 100, "s-codex", start=5000)
+w.process(500, ppid=100)
+check("a Claude record and a Codex record under one pid are ambiguous too",
+      registry.own(pid=500, cfg=w.cfg, proc=w.proc, env={}) is None
+      and len(registry.own_sessions(pid=500, cfg=w.cfg, proc=w.proc, env={})) == 2)
+w.close()
+
+w = World()
+w.process(600, start=1, ppid=1)
+w.peer(100, "s-dead", start=5000)                          # its process is gone
+check("the CLAUDE_CODE_SESSION_ID fallback does not answer with a dead record",
+      registry.own(pid=600, cfg=w.cfg, proc=w.proc, env={"CLAUDE_CODE_SESSION_ID": "s-dead"}) is None)
+w.close()
+
+w = World()
+w.process(100, start=1000)
+w.peer(100, "s-parent", start=1000)
+w.process(500, start=2001, ppid=100)
+real_process = registry.process
+reads = {"n": 0}
+
+
+def reparented(pid, proc="/proc"):
+    info = real_process(pid, proc)
+    if info and info["pid"] == 500:
+        reads["n"] += 1
+        if reads["n"] > 1:
+            info["ppid"] = 1                                # the parent exited while we looked; init adopted us
+    return info
+
+
+registry.process = reparented
+try:
+    got = registry.own(pid=500, cfg=w.cfg, proc=w.proc, env={})
+finally:
+    registry.process = real_process
+check("a walk whose parent changed under it ends instead of answering for the old parent",
+      got is None, repr(got))
+w.close()
+
+w = World()
+w.peer(100, "s-mac", start=5000)
+hit = registry.own(pid=600, cfg=w.cfg, proc=w.cfg / "no-proc-here", env={"CLAUDE_CODE_SESSION_ID": "s-mac"})
+check("where there is no /proc the session-id fallback still answers",
+      hit and hit["sessionId"] == "s-mac", repr(hit))
+w.close()
+
 # --- no client reaches into the module ----------------------------------------------
 
 import ast  # noqa: E402
