@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`whois` and `registry.own()` see Codex sessions**: `own_sessions(pid)` lists every record of the session a process runs under, and `own()` answers None when there are several (two Codex threads under one app-server), never the newest. A record counts only when its `procStart` matches the process, so a leftover file on a reused pid no longer answers, and a session that is pid 1 is found. `whois` with no argument says why when it cannot tell.
 - **`registry` has a public process interface**: `process(pid)`, `ancestors(pid)`
   and `sessions_of(pid)` (every live record under a pid, Claude and Codex). The
   Codex hook no longer calls the module's private functions, and a test fails if

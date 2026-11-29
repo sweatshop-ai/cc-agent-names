@@ -39,9 +39,19 @@ def resolve(address):
     return ""
 
 
-def own_name():
-    rec = registry.own()
-    return (rec or {}).get("name") or ""
+def own_name(pid=None, cfg=None, proc="/proc", env=None):
+    """Your own name, or "" when there is none or it cannot be told.
+
+    Two sessions under one process (two Codex threads on one app-server) are
+    ambiguous: the name of neither is given, and the caller is told why.
+    """
+    found = registry.own_sessions(pid, cfg, proc, env)
+    if len(found) > 1:
+        names = ", ".join(sorted(r.get("name") or "?" for r in found))
+        print(f"whois: {len(found)} sessions run under this process ({names}); cannot tell which is yours",
+              file=sys.stderr)
+        return ""
+    return (found[0] if found else {}).get("name") or ""
 
 
 if __name__ == "__main__":
