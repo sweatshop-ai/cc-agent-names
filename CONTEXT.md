@@ -36,3 +36,16 @@ that name on every run, with no roster draw.
 **Blocklist** — `agent-names/blocklist.txt`, names never to hand out. Subtracted
 from the active roster; `Anna` blocks `Anna-2`. It outranks a remembered or
 assigned name at the next pick, and never renames a running session.
+
+**Naming policy** — everything that decides which names may exist: the roster,
+the area rosters, the blocklist, the residents, and what counts as a valid
+name. It is read as one snapshot, so every caller applies the same rules.
+
+**Valid name** — a name that may reach a model's context: it starts with a
+letter, continues with letters, digits, `_` or `-`, and is at most 32
+characters. A name that is not valid is never handed out, and `agent-name set`
+refuses it.
+
+**Pick** — the choice of a name for a session that needs one, and the warnings
+that came with it. A session that already holds a name of the plugin's is not
+picked for.
