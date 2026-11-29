@@ -9,6 +9,16 @@
   state files, a name in a peer record and the name either hook tells the session
   are refused when invalid, so a line in a roster can no longer put a sentence
   into a session's context. `agent-name set` exits 1 and remembers nothing.
+- **The picker is a function** (`docs/adr/0001-naming-seams.md`): `pick_name.pick(request,
+  settings)` returns a name and its warnings, `decide` is the choice with no file in
+  sight, and `naming.Settings.from_env` is the one place the `CAN_*` files and seed are
+  read. The hook, the status line, `adopt_all.py` and the Codex hook call it in process
+  instead of starting `pick_name.py`; `python3 pick_name.py` stays as the command-line
+  adapter. A held lock gives no name rather than a hang. A resident's clash with a live
+  session now reaches the session's context, not only stderr. One naming policy
+  (`naming.Policy`) and one rule for "does this session need a name" (`naming.needs_name`)
+  replace the copies in the hook, the status line and `adopt_all.py`; state files and
+  the lock live in `memory`. No other behaviour change.
 - **`registry` has a public process interface**: `process(pid)`, `ancestors(pid)`
   and `sessions_of(pid)` (every live record under a pid, Claude and Codex). The
   Codex hook no longer calls the module's private functions, and a test fails if
