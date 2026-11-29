@@ -180,18 +180,15 @@ def sessions_of(pid, cfg=None, proc="/proc"):
     return [rec for rec in _files_of(pid, cfg) if is_live(rec, proc)]
 
 
-def _belonging(pid, cfg, proc):
-    """The records that belong to the process running as this pid right now.
+def _belonging(info, cfg):
+    """The records that belong to the process `info` (from `process()`) describes.
 
     A record belongs when it is filed under the pid and its `procStart` is the
-    start time /proc shows, so a leftover file from an earlier owner of a reused
+    start time in `info`, so a leftover file from an earlier owner of a reused
     pid never does. Liveness beyond that (a terminal, a zombie) is not asked: the
     caller is running below this process.
     """
-    info = process(pid, proc)
-    if info is None:
-        return []
-    return [rec for rec in _files_of(pid, cfg)
+    return [rec for rec in _files_of(info["pid"], cfg)
             if rec.get("procStart") and str(rec["procStart"]) == info["start"]]
 
 
@@ -219,17 +216,33 @@ def own_sessions(pid=None, cfg=None, proc="/proc", env=None):
     pid 1, and the first pid with a record that belongs to it (see `_belonging`)
     ends the walk: a hook, a tool call and a script it starts all sit somewhere
     below their session's `claude` or `codex` process. Several records there
-    (two Codex threads under one app-server) are all returned. When nothing up
-    there has one, Claude Code's own `CLAUDE_CODE_SESSION_ID` is asked.
+    (two Codex threads under one app-server) are all returned.
+
+    Each step reads a process once, so its start time and its parent come from
+    the same instant, and then reads the child again: a parent that is not
+    still the child's parent was replaced while we looked, and the walk ends
+    rather than answer for a stranger. When the walk finds nothing, Claude
+    Code's own `CLAUDE_CODE_SESSION_ID` is asked, and only a live record answers.
     """
     pid = os.getpid() if pid is None else int(pid)
-    for current in [pid] + ancestors(pid, proc):
-        found = _belonging(current, cfg, proc)
+    child = info = process(pid, proc)
+    seen = set()
+    while info and info["pid"] not in seen:
+        seen.add(info["pid"])
+        found = _belonging(info, cfg)
         if found:
             return found
+        parent = info["ppid"]
+        if parent < 1:
+            break
+        info = process(parent, proc)
+        again = process(child["pid"], proc)
+        if info is None or again is None or again["ppid"] != parent or again["start"] != child["start"]:
+            break                         # the tree changed under us
+        child = info
     sid = (os.environ if env is None else env).get("CLAUDE_CODE_SESSION_ID")
     rec = by_sid(sid, cfg, proc) if sid else None
-    return [rec] if rec is not None else []
+    return [rec] if rec is not None and is_live(rec, proc) else []
 
 
 def own(pid=None, cfg=None, proc="/proc", env=None):

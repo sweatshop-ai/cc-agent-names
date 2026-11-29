@@ -346,6 +346,39 @@ check("a Claude record and a Codex record under one pid are ambiguous too",
       and len(registry.own_sessions(pid=500, cfg=w.cfg, proc=w.proc, env={})) == 2)
 w.close()
 
+w = World()
+w.process(600, start=1, ppid=1)
+w.peer(100, "s-dead", start=5000)                          # its process is gone
+check("the CLAUDE_CODE_SESSION_ID fallback does not answer with a dead record",
+      registry.own(pid=600, cfg=w.cfg, proc=w.proc, env={"CLAUDE_CODE_SESSION_ID": "s-dead"}) is None)
+w.close()
+
+w = World()
+w.process(100, start=1000)
+w.peer(100, "s-parent", start=1000)
+w.process(500, start=2001, ppid=100)
+real_process = registry.process
+reads = {"n": 0}
+
+
+def reparented(pid, proc="/proc"):
+    info = real_process(pid, proc)
+    if info and info["pid"] == 500:
+        reads["n"] += 1
+        if reads["n"] > 1:
+            info["ppid"] = 1                                # the parent exited while we looked; init adopted us
+    return info
+
+
+registry.process = reparented
+try:
+    got = registry.own(pid=500, cfg=w.cfg, proc=w.proc, env={})
+finally:
+    registry.process = real_process
+check("a walk whose parent changed under it ends instead of answering for the old parent",
+      got is None, repr(got))
+w.close()
+
 # --- no client reaches into the module ----------------------------------------------
 
 import ast  # noqa: E402

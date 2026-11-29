@@ -383,7 +383,7 @@ Codex too; `CAN_NAME` does not, so a Codex session never takes a resident's
 name. **Linux only**: it finds the Codex process through `/proc`,
 and on a system without it the hook exits 1 with `Linux only (needs /proc)`.
 
-`whois` does not see Codex sessions yet. A Claude resident started with `CAN_NAME` keeps its fixed name even when a Codex
+`whois` run from a Codex session names it; if two Codex threads share one app-server process it says it cannot tell which is yours. A Claude resident started with `CAN_NAME` keeps its fixed name even when a Codex
 session (or another Claude session) already holds it; the picker then says so on
 stderr.
 
