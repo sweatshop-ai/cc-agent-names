@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`adopt_all.py` no longer renames a resident (#17)**: a live session the
+  picker named off-roster, such as one started with `CAN_NAME=James`, is ours
+  and is left alone.
+- **`adopt_all.py --dry-run` is what the real run does (#18)**: picks are seeded
+  by session id, so the same registry state gives the same names. The preview
+  ends with a plan id; `adopt_all.py --plan ID` rehearses first and refuses,
+  writing nothing, if the sessions changed since the preview. The preview's
+  copy of the state follows symlinks instead of keeping them.
 - **The status line labels a boss and a concierge**: `Anton [boss]`, `Fatima [concierge]`.
   Display only; the name in the peer record, `ListAgents` and `SendMessage` stays bare.
 

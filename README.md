@@ -398,8 +398,9 @@ Sessions already running when you install are named in place by `./install.sh`;
 to do it by hand at any time:
 
 ```bash
-python3 scripts/adopt_all.py --dry-run   # see what would change
-python3 scripts/adopt_all.py
+python3 scripts/adopt_all.py --dry-run   # see what would change; ends with "plan ID"
+python3 scripts/adopt_all.py             # do it
+python3 scripts/adopt_all.py --plan ID   # do exactly what the preview showed, or refuse
 ```
 
 Names you set yourself with `/rename` report `nameSource: "user"` and are never
