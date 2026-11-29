@@ -82,7 +82,8 @@ def peer_file(session_id):
     deadline = time.time() + WAIT_TOTAL
     while True:
         rec = registry.by_sid(session_id, CFG)
-        if rec and registry.is_live(rec):
+        # Where there is no /proc (macOS) liveness cannot be read: take the record.
+        if rec and (registry.is_live(rec) or not Path("/proc/self").exists()):
             return Path(rec.pop("path")), rec
         if time.time() >= deadline:
             return None, None
@@ -199,9 +200,9 @@ def main():
     if rec.get("kind") not in NAMED_KINDS:
         return
 
-    # Whether the name remembered for this id was given to this very process,
-    # before carry restamps the entry: a resume is a new process.
-    same_process = agent_name.ran_as(session_id, rec, CFG)
+    # Whether this very process was already given a name, before carry restamps
+    # the entries: /clear changes the id, not the process; a resume is a new one.
+    same_process = agent_name.ran_as(rec, CFG)
     # A new id on a process we have seen is /clear: the name goes with it.
     agent_name.carry(session_id, rec, CFG)
 
@@ -242,7 +243,7 @@ def main():
     # A process that already holds this id's name keeps it even if blocked since,
     # when Claude Code relabels it over the name. A resume is not that process.
     name = pick(rec.get("cwd") or payload.get("cwd") or "", session_id, rec,
-                running=same_process and event != "SessionStart")
+                running=same_process)
     if not name:
         return
     if write_name(path, name, pool, fixed, assigned):

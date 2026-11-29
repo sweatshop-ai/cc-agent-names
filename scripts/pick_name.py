@@ -341,8 +341,10 @@ def main():
                 # First session in this project: this becomes its name.
                 projects[key] = {"name": chosen, "last_used": int(now)}
                 save_map(projects_file, projects)
-        else:
+        elif pool:
             chosen = suffixed(pool, taken, blocked)
+        else:
+            return                                 # nothing to hand out
 
         if per_project and remembered == chosen:
             projects[key]["last_used"] = int(now)

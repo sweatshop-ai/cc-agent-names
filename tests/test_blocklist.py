@@ -67,6 +67,28 @@ class Cfg:
         self.tmp.cleanup()
 
 
+import threading  # noqa: E402
+
+
+def live_peer(c, key, sid, name, kind="interactive", source=None):
+    """A peer file for a real process, as Claude Code writes it."""
+    proc = subprocess.Popen(["sleep", "300"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    stat = Path(f"/proc/{proc.pid}/stat").read_text()
+    rec = {"pid": proc.pid, "sessionId": sid, "cwd": c.cwd, "kind": kind, "name": name,
+           "procStart": stat[stat.rindex(")") + 2:].split()[19]}
+    if source:
+        rec["nameSource"] = source
+    path = c.cfg / "sessions" / f"{key}.json"
+    path.write_text(json.dumps(rec))
+    return proc, path
+
+
+def fire(c, sid, event):
+    return subprocess.run([sys.executable, str(HOOK)], env=c.env, capture_output=True, text=True,
+                          timeout=30, input=json.dumps({"session_id": sid, "hook_event_name": event,
+                                                        "cwd": c.cwd}))
+
+
 # --- the pick never lands on a blocked name ----------------------------------
 
 c = Cfg(roster=["Anna", "Bo", "Cy"], blocked=["Anna"])
@@ -148,13 +170,8 @@ c.close()
 # Anna when Anna is blocked is still ours; it keeps the name until it ends.
 
 c = Cfg(roster=["Anna", "Bo"], blocked=["Anna"])
-peer = c.cfg / "sessions" / "4242.json"
-peer.write_text(json.dumps({"pid": 4242, "sessionId": "s-live", "cwd": c.cwd,
-                            "kind": "bg", "name": "Anna", "jobId": "j1"}))
-subprocess.run([sys.executable, str(HOOK)], env=c.env, capture_output=True, text=True,
-               timeout=30, input=json.dumps({"session_id": "s-live",
-                                             "hook_event_name": "UserPromptSubmit",
-                                             "cwd": c.cwd}))
+proc, peer = live_peer(c, "4242", "s-live", "Anna", kind="bg")
+fire(c, "s-live", "UserPromptSubmit")
 check("a session already holding a name that is then blocked keeps it",
       json.loads(peer.read_text())["name"] == "Anna", peer.read_text())
 c.close()
@@ -202,13 +219,12 @@ c.close()
 # --- the hook never announces a blocked CAN_NAME or assigned name -------------
 
 def hook_out(c, sid, env_extra=None, peer_name="Anna"):
-    peer = c.cfg / "sessions" / "5151.json"
-    peer.write_text(json.dumps({"pid": os.getpid(), "sessionId": sid, "cwd": c.cwd,
-                                "kind": "interactive", "name": peer_name}))
+    proc, peer = live_peer(c, "5151", sid, peer_name)
     r = subprocess.run([sys.executable, str(HOOK)], env=dict(c.env, **(env_extra or {})),
                        capture_output=True, text=True, timeout=30,
                        input=json.dumps({"session_id": sid, "hook_event_name": "SessionStart",
                                          "cwd": c.cwd}))
+    proc.kill()
     return r.stdout
 
 
@@ -250,25 +266,6 @@ c.close()
 # blocked name. Three paths used to break it.
 
 import threading  # noqa: E402
-
-
-def live_peer(c, key, sid, name, kind="interactive", source=None):
-    """A peer file for a real process, as Claude Code writes it."""
-    proc = subprocess.Popen(["sleep", "300"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    stat = Path(f"/proc/{proc.pid}/stat").read_text()
-    rec = {"pid": proc.pid, "sessionId": sid, "cwd": c.cwd, "kind": kind, "name": name,
-           "procStart": stat[stat.rindex(")") + 2:].split()[19]}
-    if source:
-        rec["nameSource"] = source
-    path = c.cfg / "sessions" / f"{key}.json"
-    path.write_text(json.dumps(rec))
-    return proc, path
-
-
-def fire(c, sid, event):
-    return subprocess.run([sys.executable, str(HOOK)], env=c.env, capture_output=True, text=True,
-                          timeout=30, input=json.dumps({"session_id": sid, "hook_event_name": event,
-                                                        "cwd": c.cwd}))
 
 
 # 1. A job Claude Code relabels after its name was blocked gets its name back.
@@ -344,6 +341,19 @@ out = fire(c, "s-r6", "SessionStart")
 check("a live session on a blocked picked name keeps it at SessionStart",
       json.loads(peer.read_text())["name"] == "Anna" and out.stdout.strip() == "",
       peer.read_text() + out.stdout)
+proc.kill()
+c.close()
+
+# 1d. /clear: the same process under a new id, its name reset to a label. The
+# name it holds is still its own, so it comes back even though blocked since.
+c = Cfg(roster=["Anna", "Bo"], blocked=["Anna"])
+proc, peer = live_peer(c, "r7", "s-r7b", "cleared-label", source="derived")
+rec7 = json.loads(peer.read_text())
+c.write("sessions.json", {"s-r7a": {"name": "Anna", "last_used": int(time.time()),
+                                    "pid": rec7["pid"], "procStart": rec7["procStart"]}})
+fire(c, "s-r7b", "SessionStart")
+check("a /clear keeps a name that is blocked since",
+      json.loads(peer.read_text())["name"] == "Anna", peer.read_text())
 proc.kill()
 c.close()
 

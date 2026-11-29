@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agent_name  # noqa: E402
 import registry  # noqa: E402
 
 NBSP = " "
@@ -175,6 +176,8 @@ def adopt(path, rec):
     env = dict(os.environ, CAN_CWD=rec.get("cwd") or os.getcwd(),
                CAN_SESSION=rec.get("sessionId") or "",
                CAN_PID=str(rec.get("pid") or ""), CAN_PROCSTART=str(rec.get("procStart") or ""))
+    if agent_name.ran_as(rec):
+        env["CAN_RUNNING"] = "1"       # this process already holds a name: keep it
     try:
         chosen = subprocess.run(
             [sys.executable, str(Path(__file__).resolve().parent / "pick_name.py")],
