@@ -197,6 +197,86 @@ check("and a later resume picks from the roster again",
       life.name("w2") not in ("Oskar-restored", "derived-label"), repr(life.name("w2")))
 life.close()
 
+# --- an area with an empty roster does not re-run the picker (#15) -------------
+#
+# The picker takes the pick lock and reads every state file, so a hook that runs
+# it on each prompt for a session already settled pays for nothing. A counter in
+# a sitecustomize on PYTHONPATH records each real pick (not `--release`).
+
+COUNTER = tempfile.TemporaryDirectory()
+Path(COUNTER.name, "sitecustomize.py").write_text(
+    "import os, sys\n"
+    "if sys.argv and sys.argv[0].endswith('pick_name.py') and '--release' not in sys.argv:\n"
+    "    open(os.environ['PICK_LOG'], 'a').write('pick\\n')\n")
+
+
+def counted(life):
+    """Count the picks this Life's hook runs make from here on."""
+    log = life.cfg / "picks.log"
+    life.env.update(PYTHONPATH=COUNTER.name, PICK_LOG=str(log))
+    return lambda: log.read_text().count("pick\n") if log.exists() else 0
+
+
+def empty_area(life):
+    state = life.cfg / "agent-names"
+    state.mkdir(exist_ok=True)
+    (state / "areas.json").write_text(json.dumps(
+        {"areas": {"empty": {"paths": [life.cwd], "roster": []}}}))
+
+
+for assigned in ("reviewer-1", "Marek"):                      # off the roster, and on it
+    life = Life()
+    empty_area(life)
+    picks = counted(life)
+    life.start("w", "s-w")
+    life.fire("s-w", "SessionStart")
+    life.agent_name("set", "s-w", assigned)
+    before = picks()
+    for _ in range(4):
+        life.fire("s-w", "UserPromptSubmit")
+    check(f"an assigned name ({assigned}) in an empty-roster area runs the picker on no prompt",
+          picks() == before and life.name("w") == assigned,
+          f"{picks() - before} picks, name {life.name('w')!r}")
+    life.close()
+
+# Assigned before the session exists: one pick to put the name in the peer
+# file, then none.
+life = Life()
+empty_area(life)
+picks = counted(life)
+life.agent_name("set", "s-pre", "reviewer-1")
+life.start("w", "s-pre")
+life.fire("s-pre", "UserPromptSubmit")
+after_first = picks()
+for _ in range(3):
+    life.fire("s-pre", "UserPromptSubmit")
+check("a name assigned before the session starts costs one pick, not one per prompt",
+      life.name("w") == "reviewer-1" and after_first == 1 and picks() == after_first,
+      f"{after_first} then {picks()} picks, name {life.name('w')!r}")
+life.close()
+
+# A fix must not hide a roster change: a session that got nothing because every
+# name was spoken for asks again, and is named once a name is free.
+life = Life()
+state = life.cfg / "agent-names"
+state.mkdir()
+(state / "areas.json").write_text(json.dumps({"areas": {
+    "empty": {"paths": [life.cwd], "roster": []},
+    "other": {"paths": ["/tmp/elsewhere"], "roster": ["Solo"]}}}))
+(state / "names.txt").write_text("Solo\n")
+picks = counted(life)
+life.start("w", "s-w")
+for _ in range(3):
+    life.fire("s-w", "UserPromptSubmit")
+stuck = (picks(), life.name("w"))
+(state / "names.txt").write_text("Solo\nFree\n")
+life.fire("s-w", "UserPromptSubmit")
+check("a session with nothing to hand out asks again, and is named once a name is free",
+      stuck == (3, "derived-label") and life.name("w") == "Free" and picks() == 4,
+      f"before {stuck}, now {life.name('w')!r} after {picks()} picks")
+life.close()
+COUNTER.cleanup()
+
 
 print()
 if failures:
