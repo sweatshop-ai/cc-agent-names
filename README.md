@@ -365,21 +365,23 @@ any other peer. A session id outside `[A-Za-z0-9_-]{1,128}`, a hook with no
 Codex ancestor, and a Codex process that has already exited each print one line
 to stderr and exit 1, with no traceback and no file written.
 
-Wire it in `~/.codex/hooks.json`, with the path of your installed plugin in
-place of `<plugin dir>`:
+Wire it in `~/.codex/hooks.json`, with the path of your checkout or installed
+plugin in place of `~/path/to/cc-agent-names`:
 
 ```json
 {
   "hooks": {
     "SessionStart": [{"hooks": [{"type": "command",
-      "command": "python3 <plugin dir>/scripts/codex_session.py"}]}],
+      "command": "python3 -B ~/path/to/cc-agent-names/scripts/codex_session.py",
+      "timeout": 5}]}],
     "SessionEnd": [{"hooks": [{"type": "command",
-      "command": "python3 <plugin dir>/scripts/codex_session.py"}]}]
+      "command": "python3 -B ~/path/to/cc-agent-names/scripts/codex_session.py",
+      "timeout": 5}]}]
   }
 }
 ```
 
-With a checkout, `<plugin dir>` is `~/path/to/cc-agent-names`. An optional first
+An optional first
 argument is the Codex pid and an optional second a preferred name, used when it
 is free.
 
