@@ -21,18 +21,15 @@ CFG = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
 
 
 def codex_pid():
-    pid = os.getppid()
-    while pid >= 1:             # PID 1 counts: Codex is PID 1 in a container
-        fields = registry._stat(pid, PROC)
-        if not fields:
-            break
+    parent = os.getppid()
+    # ancestors() ends with PID 1, which counts: Codex is PID 1 in a container.
+    for pid in [parent, *registry.ancestors(parent, PROC)]:
         try:
             comm = (Path(PROC) / str(pid) / "comm").read_text().strip()
         except OSError:
             break
         if comm.startswith("codex"):     # also the release binaries, codex-x86_64-...
             return pid
-        pid = int(fields[1])
     raise RuntimeError("No Codex ancestor for the naming hook")
 
 
@@ -60,20 +57,20 @@ def update(event, sid, cwd, pid):
     if event == "SessionEnd":
         record.unlink(missing_ok=True)
         return None
-    fields = registry._stat(pid, PROC)
-    if not fields or fields[0] == "Z":
+    info = registry.process(pid, PROC)
+    if not info or info["state"] == "Z":
         raise RuntimeError("Codex process is no longer live")
 
-    existing = registry._read(record)
-    if existing and registry.is_live(existing):
-        return existing["name"]
+    for existing in registry.sessions_of(pid, CFG, PROC):
+        if existing["path"] == str(record):
+            return existing["name"]
 
     name = pick(sid, cwd)
     record.parent.mkdir(parents=True, exist_ok=True)
     # One temp file per hook process: two SessionStart handlers may run at once.
     tmp = record.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps({
-        "pid": pid, "procStart": fields[19], "sessionId": sid,
+        "pid": pid, "procStart": info["start"], "sessionId": sid,
         "cwd": cwd, "name": name, "kind": "codex", "entrypoint": "codex",
     }), encoding="utf-8")
     tmp.replace(record)

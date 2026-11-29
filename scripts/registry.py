@@ -2,7 +2,8 @@
 """Claude Code's session registry: which sessions are alive, and their records.
 
 Claude Code publishes one peer file per running session,
-`$CLAUDE_CONFIG_DIR/sessions/<pid>.json`. It writes the file when a session
+`$CLAUDE_CONFIG_DIR/sessions/<pid>.json`; the Codex hook adds
+`codex-<pid>-<session id>.json` beside them. It writes the file when a session
 starts and does not always remove it when the session ends, so a file that
 exists says only that a session *was* there.
 
@@ -29,6 +30,11 @@ Used as a CLI from shell scripts:
     registry.py by-pid PID      the record, or exit 1
     registry.py own             the record of the session this runs under
 
+As a library, besides `live`, `by_sid`, `by_pid`, `own` and `is_live`: `process(pid)` and `ancestors(pid)`
+read /proc without a client having to parse it, and `sessions_of(pid)` lists
+every live record under one pid, Claude's `<pid>.json` and Codex's
+`codex-<pid>-<session id>.json` alike.
+
 Vendored into agentview and claude-boss; the master copy is in cc-agent-names.
 """
 import json
@@ -51,8 +57,49 @@ def _stat(pid, proc):
         # The command sits in parentheses and may itself hold spaces and
         # parentheses, so the fields are counted from the last one.
         return text[text.rindex(")") + 2:].split()
-    except (OSError, TypeError, ValueError):
+    except (OSError, TypeError, ValueError, OverflowError):
         return None
+
+
+def process(pid, proc="/proc"):
+    """What /proc says about a pid, or None when there is no such process.
+
+    A dict with `pid`, `state` (the letter /proc shows: S, R, T, Z...), `ppid`,
+    `start` (the start time, as the string a record keeps in `procStart`) and
+    `tty` (the controlling terminal's device number, 0 for none).
+    """
+    fields = _stat(pid, proc)
+    if not fields or len(fields) < 20:
+        return None
+    try:
+        return {"pid": int(pid), "state": fields[0], "ppid": int(fields[1]),
+                "tty": int(fields[4]), "start": fields[19]}
+    except ValueError:
+        return None
+
+
+def ancestors(pid, proc="/proc"):
+    """The pids above this one, parent first, up to and including pid 1.
+
+    The walk stops at the first pid with no /proc entry, and at a pid it has
+    already seen, so a loop in a fake or damaged tree ends too. Empty when `pid`
+    itself is gone.
+    """
+    found = []
+    seen = set()
+    info = process(pid, proc)
+    while info:
+        seen.add(info["pid"])
+        parent = info["ppid"]
+        if parent < 1 or parent in seen:
+            break
+        info = process(parent, proc)
+        if info is None:
+            break
+        found.append(parent)
+        if parent == 1:
+            break
+    return found
 
 
 def records(cfg=None):
@@ -92,12 +139,41 @@ def _read(path):
 
 
 def by_pid(pid, cfg=None):
-    """The peer file named after this pid, live or not, or None."""
+    """The Claude peer file named after this pid (not a Codex one), live or not, or None."""
     try:
         pid = int(pid)
     except (TypeError, ValueError):
         return None
     return _read(config_dir(cfg) / "sessions" / f"{pid}.json")
+
+
+def _holds(rec, pid):
+    try:
+        return int(rec.get("pid")) == pid
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def sessions_of(pid, cfg=None, proc="/proc"):
+    """Every live record held by this pid, in file-name order.
+
+    Claude Code's `<pid>.json` and a Codex hook's `codex-<pid>-<sid>.json` both
+    count, so a caller that finds two says so instead of choosing one.
+    """
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return []
+    sessions = config_dir(cfg) / "sessions"
+    paths = [sessions / f"{pid}.json"] + sorted(sessions.glob(f"codex-{pid}-*.json"))
+    found = []
+    for path in paths:
+        rec = _read(path)
+        if rec is None or not _holds(rec, pid):
+            continue                      # a file named for one pid, written for another
+        if is_live(rec, proc):
+            found.append(rec)
+    return found
 
 
 def by_sid(session_id, cfg=None, proc="/proc"):
