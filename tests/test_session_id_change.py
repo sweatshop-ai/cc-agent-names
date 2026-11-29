@@ -138,6 +138,51 @@ life.fire("s-3", "SessionStart", "clear")
 check("a second /clear keeps it too", life.name("w") == "reviewer-1", repr(life.name("w")))
 life.close()
 
+# --- the review's cases ---------------------------------------------------------
+
+# agent-name set after the hook last ran, then /clear before it runs again.
+life = Life()
+life.start("w", "s-1")
+life.fire("s-1", "SessionStart")
+life.agent_name("set", "s-1", "reviewer-1")                   # no hook fires after this
+life.clear("w", "s-2")
+life.fire("s-2", "SessionStart", "clear")
+check("a name set just before /clear survives it", life.name("w") == "reviewer-1", repr(life.name("w")))
+life.close()
+
+# The status line names the new id before the hook runs.
+life = Life()
+life.start("w", "s-1")
+life.fire("s-1", "SessionStart")
+life.agent_name("set", "s-1", "reviewer-1")
+life.fire("s-1", "UserPromptSubmit")
+life.clear("w", "s-2")
+subprocess.run([sys.executable, str(ROOT / "scripts" / "pick_name.py")], capture_output=True,
+               env=dict(life.env, CAN_SESSION="s-2", CAN_CWD=life.cwd))
+life.fire("s-2", "SessionStart", "clear")
+check("a pick for the new id before the hook runs does not block the carry",
+      life.name("w") == "reviewer-1", repr(life.name("w")))
+life.close()
+
+# Renamed between clears, and forgotten after one.
+life = Life()
+life.start("w", "s-1")
+life.fire("s-1", "SessionStart")
+life.agent_name("set", "s-1", "reviewer-1")
+life.fire("s-1", "UserPromptSubmit")
+life.clear("w", "s-2")
+life.fire("s-2", "SessionStart", "clear")
+life.agent_name("set", "s-2", "reviewer-2")
+life.clear("w", "s-3")
+life.fire("s-3", "SessionStart", "clear")
+check("the newest name wins across rapid clears", life.name("w") == "reviewer-2", repr(life.name("w")))
+life.agent_name("forget", "s-3")
+life.clear("w", "s-4")
+life.fire("s-4", "SessionStart", "clear")
+check("forget is not undone by an older id's entry",
+      life.name("w") not in ("reviewer-1", "reviewer-2"), repr(life.name("w")))
+life.close()
+
 # --- a name you chose yourself still wins --------------------------------------
 
 life = Life()

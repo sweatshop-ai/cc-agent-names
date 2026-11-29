@@ -97,6 +97,11 @@ def set_name(session_id, name, cfg=None, proc="/proc"):
 
     def remember(sessions):
         sessions[session_id] = {"name": name, "last_used": int(time.time()), "assigned": True}
+        if rec and registry.is_live(rec, proc):
+            # Keep which process it is, or a /clear before the hook next runs
+            # finds nothing to carry.
+            sessions[session_id]["pid"] = rec["pid"]
+            sessions[session_id]["procStart"] = str(rec["procStart"])
     _locked(cfg, remember)
 
     if rec and registry.is_live(rec, proc):
@@ -156,16 +161,26 @@ def carry(session_id, rec, cfg=None):
 
     def stamp(sessions):
         entry = sessions.get(session_id)
-        if not isinstance(entry, dict):
-            found = [e for e in sessions.values()
-                     if isinstance(e, dict) and e.get("name")
+        if not isinstance(entry, dict) or "pid" not in entry:
+            # No entry, or one made without knowing the process (the status
+            # line can pick for the new id before this hook runs): this id has
+            # not claimed the process yet, so the earlier id's entry is its own.
+            prior = [(sid, e) for sid, e in sessions.items()
+                     if sid != session_id and isinstance(e, dict) and e.get("name")
                      and e.get("pid") == pid and e.get("procStart") == start]
-            if not found:
+            if prior:
+                old_id, old = prior[0]
+                entry = sessions[session_id] = {k: old[k] for k in
+                                                ("name", "assigned", "told") if k in old}
+                entry["last_used"] = int(time.time())
+                # The process belongs to its newest id alone: a later clear
+                # starts from this entry, and `forget` here is not undone by an
+                # older one.
+                del old["pid"], old["procStart"]
+            elif isinstance(entry, dict):
+                pass
+            else:
                 return False
-            prior = max(found, key=lambda e: e.get("last_used") or 0)
-            entry = sessions[session_id] = {k: prior[k] for k in
-                                            ("name", "assigned", "told") if k in prior}
-            entry["last_used"] = int(time.time())
         elif entry.get("pid") == pid and entry.get("procStart") == start:
             return False
         entry["pid"], entry["procStart"] = pid, start
