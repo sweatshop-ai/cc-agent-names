@@ -13,7 +13,7 @@ The rules for which names may exist, the choice of a name, and the memory of wha
 - **The picker depends on `agent_name`'s internals.** `pick_name` imports `agent_name.claim`, and `agent_name` imports `areas` and `blocklist`: the memory of what a session was called has no module of its own.
 - **`registry` has no public interface for a second client.** `codex_session.py` calls `registry._stat` and `registry._read`. `by_pid` and `own` see only `<pid>.json`, so `whois` cannot see a Codex session (ticket 13).
 - **Nothing validates a name before it reaches model context.** A line in `names.txt`, an area roster entry, `CAN_NAME` or `agent-name set NAME` is interpolated as-is into the `additionalContext` the hook returns (`context()`), and into the Codex hook's output. A name with a newline or a sentence in it becomes an instruction to the model.
-- **Library modules extend `sys.path` themselves** (nine files). That works but hides the import graph.
+- **Library modules extend `sys.path` themselves** (seven files). That works but hides the import graph.
 
 ## Decision
 
