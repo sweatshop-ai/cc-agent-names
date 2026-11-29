@@ -250,7 +250,9 @@ also blocks the `Yuki-2` names handed out when sessions outnumber names, and
 remembered a name you then block gets a new one at its next pick. A work area's
 roster skips a blocked name, and a `CAN_NAME` that is blocked is refused: the
 session is handed no name. A session that is already running keeps its name
-until it ends.
+until it ends, whether the name was picked, assigned or set with `agent-name
+set`: blocking it never renames the session, and a job Claude Code relabels gets
+the same name back. A new session never gets a blocked name.
 
 **Make the list long: more names than the repos you work in, plus a few.** Fifty
 is comfortable for most people. The bundled roster is 217.

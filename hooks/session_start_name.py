@@ -75,24 +75,28 @@ def peer_file(session_id):
     """The peer record for this session, waiting briefly for it to appear.
 
     A resumed session can find the file its previous run left behind under the
-    same id; the registry hands back the live one.
+    same id. Only the live one is the session's: a dead file is never named,
+    announced to or read for a name, so the wait is for the live file and the
+    hook does nothing when it does not come.
     """
     deadline = time.time() + WAIT_TOTAL
     while True:
         rec = registry.by_sid(session_id, CFG)
-        if rec:
+        if rec and registry.is_live(rec):
             return Path(rec.pop("path")), rec
         if time.time() >= deadline:
             return None, None
         time.sleep(WAIT_STEP)
 
 
-def pick(cwd, session_id, rec=None):
+def pick(cwd, session_id, rec=None, running=False):
     # The session's own directory decides which project's name it inherits; its
     # id decides whether it already has one of its own to go back to.
     env = dict(os.environ, CAN_CWD=cwd or os.getcwd(), CAN_SESSION=session_id,
                CAN_PID=str((rec or {}).get("pid") or ""),
                CAN_PROCSTART=str((rec or {}).get("procStart") or ""))
+    if running:
+        env["CAN_RUNNING"] = "1"      # it already answers to its remembered name
     try:
         out = subprocess.run([sys.executable, str(PICK)], env=env,
                              capture_output=True, text=True, timeout=8)
@@ -208,6 +212,8 @@ def main():
     if fixed and blocklist.is_blocked(fixed, blocked):
         return
     if assigned and blocklist.is_blocked(assigned, blocked):
+        if rec.get("name") == assigned:
+            return        # running on it: left alone, and never told a blocked name
         assigned = None
     if not replaceable(rec, pool, assigned, fixed):
         # Already named -- by /rename, by us on an earlier start, by us on an
@@ -226,7 +232,10 @@ def main():
                 agent_name.mark_told(session_id, existing, CFG)
         return
 
-    name = pick(rec.get("cwd") or payload.get("cwd") or "", session_id, rec)
+    # After SessionStart the session is running: a name it was given then is
+    # kept even if blocked since, when Claude Code relabels it over the name.
+    name = pick(rec.get("cwd") or payload.get("cwd") or "", session_id, rec,
+                running=event != "SessionStart")
     if not name:
         return
     if write_name(path, name, pool, fixed, assigned):
@@ -236,6 +245,8 @@ def main():
         # name on the next launch.
         release(name)
         agent_name.carry(session_id, rec, CFG)   # the pick just rewrote the entry
+        if blocklist.is_blocked(name, blocked):
+            return            # kept, not announced
         emit(name, event)
         if name == assigned:
             agent_name.mark_told(session_id, name, CFG)

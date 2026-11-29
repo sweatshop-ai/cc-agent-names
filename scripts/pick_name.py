@@ -298,9 +298,14 @@ def main():
         # A name assigned from outside (`agent-name set`) was never the roster's
         # to retire; anything else leaves with its roster entry. Blocking a name
         # outranks both: it is the one thing an assignment cannot keep.
-        if mine and (blocklist.is_blocked(mine, blocked)
-                     or (not entry.get("assigned") and base_name(mine) not in pool
-                         and base_name(mine) not in in_areas)):
+        # A running session is the exception: it is handed back its own name,
+        # blocked or not, never a new one.
+        running = bool(os.environ.get("CAN_RUNNING"))
+        if mine and blocklist.is_blocked(mine, blocked):
+            if not running:
+                mine = None
+        elif mine and (not entry.get("assigned") and base_name(mine) not in pool
+                       and base_name(mine) not in in_areas):
             mine = None
         if not pool and not fixed and not (area and area["roster"]) and not mine:
             return                                 # nothing to hand out

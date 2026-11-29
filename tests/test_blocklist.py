@@ -243,6 +243,97 @@ c.write("reservations.json", {"Anna": {"at": time.time(), "sid": "x"}})
 check("the overflow suffix skips an explicitly blocked name", c.pick("s-o9") == "Anna-3")
 c.close()
 
+# --- a running session keeps its name when the blocklist changes (#14) -------
+#
+# The rule: a session whose live peer record already holds a name is left
+# alone, blocked or not. Only a session without one is named, and never with a
+# blocked name. Three paths used to break it.
+
+import threading  # noqa: E402
+
+
+def live_peer(c, key, sid, name, kind="interactive", source=None):
+    """A peer file for a real process, as Claude Code writes it."""
+    proc = subprocess.Popen(["sleep", "300"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    stat = Path(f"/proc/{proc.pid}/stat").read_text()
+    rec = {"pid": proc.pid, "sessionId": sid, "cwd": c.cwd, "kind": kind, "name": name,
+           "procStart": stat[stat.rindex(")") + 2:].split()[19]}
+    if source:
+        rec["nameSource"] = source
+    path = c.cfg / "sessions" / f"{key}.json"
+    path.write_text(json.dumps(rec))
+    return proc, path
+
+
+def fire(c, sid, event):
+    return subprocess.run([sys.executable, str(HOOK)], env=c.env, capture_output=True, text=True,
+                          timeout=30, input=json.dumps({"session_id": sid, "hook_event_name": event,
+                                                        "cwd": c.cwd}))
+
+
+# 1. A job Claude Code relabels after its name was blocked gets its name back.
+c = Cfg(roster=["Anna", "Bo"], blocked=["Anna"])
+c.write("sessions.json", {"s-r1": {"name": "Anna", "last_used": int(time.time())}})
+proc, peer = live_peer(c, "r1", "s-r1", "fix the login page", kind="bg")
+fire(c, "s-r1", "UserPromptSubmit")
+check("a relabelled running job gets its blocked name back, not a new one",
+      json.loads(peer.read_text())["name"] == "Anna", peer.read_text())
+proc.kill()
+c.close()
+
+# 2. A resumed session's dead peer file is never written to or announced.
+c = Cfg(roster=["Anna", "Bo"], blocked=["Anna"])
+dead = subprocess.Popen(["true"])
+dead.wait()
+stale = c.cfg / "sessions" / f"{dead.pid}.json"
+stale.write_text(json.dumps({"pid": dead.pid, "sessionId": "s-r2", "cwd": c.cwd,
+                             "kind": "interactive", "name": "old-label", "nameSource": "derived",
+                             "procStart": "1"}))
+before = stale.read_text()
+out = fire(c, "s-r2", "SessionStart")
+check("a resumed session's dead peer file is left as it was", stale.read_text() == before,
+      stale.read_text())
+check("and nothing is announced to it", out.stdout.strip() == "", out.stdout)
+c.close()
+
+# 2b. The live file of a resumed session appears after its dead one: the name
+# goes to the live one, and a blocked roster name on the dead one is no reason
+# to skip it.
+c = Cfg(roster=["Anna", "Bo"], blocked=["Anna"])
+dead = subprocess.Popen(["true"])
+dead.wait()
+(c.cfg / "sessions" / f"{dead.pid}.json").write_text(json.dumps(
+    {"pid": dead.pid, "sessionId": "s-r3", "cwd": c.cwd, "kind": "interactive",
+     "name": "Anna", "procStart": "1"}))
+box = {}
+
+
+def late():
+    time.sleep(1)
+    box["proc"], box["peer"] = live_peer(c, "late", "s-r3", "new-label", source="derived")
+
+
+t = threading.Thread(target=late)
+t.start()
+fire(c, "s-r3", "SessionStart")
+t.join()
+check("a resumed session whose live file comes late is named there, not skipped",
+      json.loads(box["peer"].read_text())["name"] == "Bo", box["peer"].read_text())
+box["proc"].kill()
+c.close()
+
+# 3. Blocking an off-roster name set with `agent-name set` leaves the running
+# session on it.
+c = Cfg(roster=["Anna", "Bo"], blocked=["Zed"])
+c.write("sessions.json", {"s-r4": {"name": "Zed", "assigned": True, "last_used": int(time.time())}})
+proc, peer = live_peer(c, "r4", "s-r4", "Zed")
+out = fire(c, "s-r4", "UserPromptSubmit")
+check("a running session on a blocked off-roster assigned name keeps it",
+      json.loads(peer.read_text())["name"] == "Zed", peer.read_text())
+check("and is not told the blocked name", "Zed" not in out.stdout, out.stdout)
+proc.kill()
+c.close()
+
 print()
 if failures:
     print(f"{len(failures)} failing: " + ", ".join(failures))

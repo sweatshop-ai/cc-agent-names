@@ -28,7 +28,12 @@ def run_hook(record, event="SessionStart"):
         cfg = Path(tmp)
         sessions = cfg / "sessions"
         sessions.mkdir()
-        peer = sessions / "4242.json"
+        # The hook names only a live session's record, so the record is a real process's.
+        live = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        stat = Path(f"/proc/{live.pid}/stat").read_text()
+        record = dict(record, pid=live.pid, procStart=stat[stat.rindex(")") + 2:].split()[19])
+        peer = sessions / f"{live.pid}.json"
         peer.write_text(json.dumps(record))
         env = dict(os.environ, CLAUDE_CONFIG_DIR=str(cfg))
         payload = json.dumps({
@@ -38,7 +43,9 @@ def run_hook(record, event="SessionStart"):
         })
         proc = subprocess.run([sys.executable, str(HOOK)], input=payload,
                               capture_output=True, text=True, timeout=30, env=env)
-        return json.loads(peer.read_text()), proc.stdout
+        out = json.loads(peer.read_text()), proc.stdout
+        live.kill()
+        return out
 
 
 def peer(**over):
