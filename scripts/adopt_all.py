@@ -44,11 +44,15 @@ NAMED_KINDS = ("interactive", "bg")
 cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
 dry_run = "--dry-run" in sys.argv
 plan_id = None
-if "--plan" in sys.argv:
-    _rest = sys.argv[sys.argv.index("--plan") + 1:]
-    if dry_run or not _rest or _rest[0].startswith("-"):
-        sys.exit("usage: adopt_all.py [--dry-run | --plan ID]")
-    plan_id = _rest[0]
+_args = sys.argv[1:]
+while _args and _args[0] != "--plan":
+    _args.pop(0)
+if _args:
+    plan_id = _args[1] if len(_args) > 1 else ""
+_known = {"--dry-run", "--plan", plan_id}
+if (plan_id is not None and (dry_run or not plan_id or plan_id.startswith("-"))) \
+        or any(a not in _known for a in sys.argv[1:]):
+    sys.exit("usage: adopt_all.py [--dry-run | --plan ID]")
 
 
 def pick(cwd, session_id=""):
@@ -106,12 +110,34 @@ def remembered(session_id):
 def is_ours(rec, pool):
     """Whether the plugin handed this session the name it carries.
 
-    A roster name, or one suffixed off it; or the very name the picker recorded
-    for this session, which is how a resident started with CAN_NAME (James, on
+    The very name the picker recorded for this session, whatever Claude Code
+    calls its source: that is how a resident started with CAN_NAME (James, on
     no roster) is told from a session that merely carries a stranger's name.
+    Otherwise a roster name, or one suffixed off it, unless Claude Code derived it.
     """
     name = rec.get("name")
-    return ours(name, pool) or bool(name) and remembered(rec.get("sessionId")) == name
+    if name and remembered(rec.get("sessionId")) == name:
+        return True
+    return rec.get("nameSource") not in MACHINE_NAMED and ours(name, pool)
+
+
+def copy_state(src, dst):
+    """Copy a state directory, a symlink as the file or directory it points to.
+
+    Left out: the plugin's vendored packages and cache, lock files, and a link
+    whose target is gone. A relative link is resolved from its own directory.
+    """
+    dst.mkdir(parents=True, exist_ok=True)
+    for entry in sorted(src.iterdir()):
+        if entry.name in ("vendor", "cache") or entry.name.endswith(".lock"):
+            continue
+        try:
+            if entry.is_dir():
+                copy_state(entry, dst / entry.name)
+            elif entry.is_file():
+                shutil.copyfile(entry, dst / entry.name)
+        except OSError:
+            continue
 
 
 def sandbox(tmp):
@@ -123,15 +149,16 @@ def sandbox(tmp):
     would carry that write out to the real roster or another profile.
     """
     global cfg
-    skip = shutil.ignore_patterns("vendor", "cache", "*.lock")
     for sub in ("sessions", "agent-names"):
         if (cfg / sub).is_dir():
-            shutil.copytree(cfg / sub, tmp / sub, ignore=skip, symlinks=False,
-                            ignore_dangling_symlinks=True)
+            copy_state(cfg / sub, tmp / sub)
     (tmp / "sessions").mkdir(exist_ok=True)
     areas_file = os.environ.get("CAN_AREAS")
-    if areas_file and Path(areas_file).is_file():
-        shutil.copy(areas_file, tmp / "areas-dry-run.json")
+    if areas_file:
+        # Always inside the copy, present or not: a file that appears later is
+        # not the one a picker should grow.
+        if Path(areas_file).is_file():
+            shutil.copy(areas_file, tmp / "areas-dry-run.json")
         os.environ["CAN_AREAS"] = str(tmp / "areas-dry-run.json")
     cfg = tmp
     os.environ["CLAUDE_CONFIG_DIR"] = str(tmp)
@@ -198,7 +225,7 @@ def adopt(dry=False, quiet=False):
             continue
         # A background job carries a label with no nameSource, so roster
         # membership is the only signal that the name is already ours.
-        if rec.get("nameSource") not in MACHINE_NAMED and is_ours(rec, pool):
+        if is_ours(rec, pool):
             skipped += 1
             continue
         if rec.get("nameSource") == "user":
@@ -215,8 +242,10 @@ def adopt(dry=False, quiet=False):
                 fresh = json.load(fh)
             if fresh.get("nameSource") == "user":
                 continue
-            if fresh.get("nameSource") not in MACHINE_NAMED and is_ours(fresh, pool):
+            if is_ours(fresh, pool):
                 continue
+            if fresh.get("name") != rec.get("name"):
+                continue                # relabelled since we looked: not what we planned
             fresh["name"] = new
             fresh.pop("nameSource", None)
             tmp = path.with_suffix(".json.agent-names-tmp")

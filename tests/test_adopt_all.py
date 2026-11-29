@@ -130,8 +130,8 @@ lap.close()
 mismatches = []
 for round_ in range(6):
     lap = Laptop()
-    for _ in range(4):
-        lap.start()
+    for i in range(4):
+        lap.start(name=f"label-{i}")          # distinct, so a swap between sessions shows
     preview = lap.adopt("--dry-run")
     real = lap.adopt()
     if not (renames(preview.stdout) == renames(real.stdout) and len(renames(real.stdout)) == 4):
@@ -177,11 +177,21 @@ check("the real run goes ahead on the state the preview showed, and does what it
 lap.close()
 
 bad = lap_bad = Laptop()
-for flags in (["--plan"], ["--plan", "--dry-run"], ["--dry-run", "--plan", "abc"]):
+for flags in (["--plan"], ["--plan", "--dry-run"], ["--dry-run", "--plan", "abc"],
+              ["--plan=abc"], ["--dry-run", "--oops"]):
     r = bad.adopt(*flags)
     check(f"{' '.join(flags)} is a usage error that renames nothing",
           r.returncode != 0 and "usage" in r.stderr, f"rc {r.returncode}, {r.stderr!r}")
 bad.close()
+
+# a resident that Claude Code marks `collision` is still the resident
+lap = Laptop()
+james = lap.start(hook_env={"CAN_NAME": "James"})
+lap.write(james, "James", "collision")
+lap.adopt()
+check("a resident Claude Code marks `collision` keeps its recorded name",
+      lap.name(james) == "James", f"became {lap.name(james)!r}")
+lap.close()
 
 # --- the dry run writes nothing it can reach through a symlink ------------------
 
@@ -204,13 +214,28 @@ target.write_text(lap.peer(foreign).read_text())
 lap.peer(foreign).unlink()
 lap.peer(foreign).symlink_to(target)
 victims[target] = target.read_bytes()
+rel = lap.start()                                  # a peer file that is a relative link
+relative = Path(lap.tmp.name) / "elsewhere" / "rel.json"
+relative.parent.mkdir()
+relative.write_text(lap.peer(rel).read_text())
+lap.peer(rel).unlink()
+lap.peer(rel).symlink_to(os.path.relpath(relative, lap.peer(rel).parent))
+victims[relative] = relative.read_bytes()
 os.symlink(other / "agent-names", lap.cfg / "linked-dir")        # not a state dir: ignored
 dry = lap.adopt("--dry-run")
 changed = [str(v) for v, before in victims.items() if v.read_bytes() != before]
 check("a dry run writes nothing through a symlink into the real roster or another profile",
       not changed and dry.returncode == 0, f"changed {changed}, stderr {dry.stderr[-300:]!r}")
-check("and still previews both sessions",
-      len(renames(dry.stdout)) == 2, f"stdout {dry.stdout!r}")
+check("and still previews every session, a relative link included",
+      len(renames(dry.stdout)) == 3, f"stdout {dry.stdout!r}")
+lap.close()
+
+# a CAN_AREAS file that is not there yet stays that way through a dry run
+lap = Laptop()
+lap.start()
+missing = lap.cfg / "later-areas.json"
+lap.adopt("--dry-run", extra={"CAN_AREAS": str(missing)})
+check("a dry run never creates the CAN_AREAS file", not missing.exists())
 lap.close()
 
 # --- an owner's /rename between read and write is not reverted ------------------
@@ -227,6 +252,8 @@ def pick(cwd, session_id=""):
     rec = json.loads(peer.read_text())
     if {mode!r} == "rename":
         rec.update(name="Custom", nameSource="user")
+    elif {mode!r} == "relabel":
+        rec["name"] = "relabelled-by-claude"
     else:
         rec["updatedAt"] = 99
     peer.write_text(json.dumps(rec))
@@ -255,6 +282,9 @@ check("a /rename that lands between read and write is kept",
 rec, run = interleaved("other")
 check("another field written between read and write is kept when the name is written",
       rec.get("name") == "Zed" and rec.get("updatedAt") == 99, f"rec {rec}, {run.stderr[-300:]!r}")
+rec, run = interleaved("relabel")
+check("a label Claude Code rewrites after the scan is not overwritten with a name the plan did not cover",
+      rec.get("name") == "relabelled-by-claude", f"rec {rec}, {run.stderr[-300:]!r}")
 
 
 print()
