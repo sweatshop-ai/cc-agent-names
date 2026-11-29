@@ -379,6 +379,13 @@ check("a walk whose parent changed under it ends instead of answering for the ol
       got is None, repr(got))
 w.close()
 
+w = World()
+w.peer(100, "s-mac", start=5000)
+hit = registry.own(pid=600, cfg=w.cfg, proc=w.cfg / "no-proc-here", env={"CLAUDE_CODE_SESSION_ID": "s-mac"})
+check("where there is no /proc the session-id fallback still answers",
+      hit and hit["sessionId"] == "s-mac", repr(hit))
+w.close()
+
 # --- no client reaches into the module ----------------------------------------------
 
 import ast  # noqa: E402

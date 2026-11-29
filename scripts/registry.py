@@ -222,7 +222,8 @@ def own_sessions(pid=None, cfg=None, proc="/proc", env=None):
     the same instant, and then reads the child again: a parent that is not
     still the child's parent was replaced while we looked, and the walk ends
     rather than answer for a stranger. When the walk finds nothing, Claude
-    Code's own `CLAUDE_CODE_SESSION_ID` is asked, and only a live record answers.
+    Code's own `CLAUDE_CODE_SESSION_ID` is asked, and only a live record answers
+    (any record, where there is no /proc to ask).
     """
     pid = os.getpid() if pid is None else int(pid)
     child = info = process(pid, proc)
@@ -242,7 +243,10 @@ def own_sessions(pid=None, cfg=None, proc="/proc", env=None):
         child = info
     sid = (os.environ if env is None else env).get("CLAUDE_CODE_SESSION_ID")
     rec = by_sid(sid, cfg, proc) if sid else None
-    return [rec] if rec is not None and is_live(rec, proc) else []
+    if rec is None:
+        return []
+    # Without /proc (macOS) liveness cannot be asked; the session id is then all there is.
+    return [rec] if not Path(proc).is_dir() or is_live(rec, proc) else []
 
 
 def own(pid=None, cfg=None, proc="/proc", env=None):
