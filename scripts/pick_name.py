@@ -157,6 +157,19 @@ def area_pick(area, taken, pool, in_areas, spoken_for, rng, blocked=frozenset())
     return rng.choice([n for n in newcomers if n not in spoken_for] or newcomers), True
 
 
+def clash(name, live, taken):
+    """What a resident is told when its name is already in use: a tuple, empty if free.
+
+    `live` holds the names of live sessions, `taken` those and the reservations of
+    sessions that are starting (their record is not written yet).
+    """
+    if name in live:
+        return (f"{name} is held by a live session; two sessions now answer to it",)
+    if name in taken:
+        return (f"{name} is reserved by a session that is starting; two sessions will answer to it",)
+    return ()
+
+
 def decide(policy, snap, request, rng):
     """The name for this request, and what choosing it changes. No I/O.
 
@@ -194,8 +207,7 @@ def decide(policy, snap, request, rng):
     elif mine and policy.is_reserved(mine):
         if not request.running:
             mine = None
-    elif mine and (not entry.get("assigned") and base_name(mine) not in pool
-                   and base_name(mine) not in in_areas):
+    elif mine and (not entry.get("assigned") and not policy.on_roster(mine)):
         mine = None
     if not pool and not fixed and not (area and area["roster"]) and not mine:
         return Decision()                    # nothing to hand out
@@ -205,11 +217,7 @@ def decide(policy, snap, request, rng):
         # A resident's name, set in its environment: the same on every run,
         # held or not, and no roster or project is consulted.
         chosen = fixed
-        if fixed in snap.live:
-            warnings = (f"{fixed} is held by a live session; two sessions now answer to it",)
-        elif fixed in snap.taken:
-            # Reserved by a session that is starting: its record is not written yet.
-            warnings = (f"{fixed} is reserved by a session that is starting; two sessions will answer to it",)
+        warnings = clash(fixed, snap.live, snap.taken)
     elif mine and mine not in taken:
         chosen = mine                        # this session's own name, free
     elif area is not None:

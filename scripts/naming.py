@@ -162,7 +162,7 @@ def _roster(path, ok=None):
                         and ok(name)):
                     seen.add(name)
                     out.append(name)
-    except OSError:
+    except (OSError, ValueError):       # unreadable, or not UTF-8: no names
         return []
     return out
 
@@ -193,6 +193,11 @@ class Policy:
 
     def is_blocked(self, name):
         return blocklist.is_blocked(name, self.blocked)
+
+    def on_roster(self, name):
+        """The name, or the name it is suffixed off, is on a roster or an area roster,
+        whether or not it can be drawn now (a resident's or blocked base still counts)."""
+        return name in self._members or base_name(name) in self._members
 
     def is_resident(self, name):
         return (name or "").casefold() in {r.casefold() for r in self.residents}

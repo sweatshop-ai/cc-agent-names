@@ -99,9 +99,13 @@ def get_name(session_id, cfg=None, proc="/proc"):
     name = (entry or {}).get("name") or "" if isinstance(entry, dict) else ""
     # The picker will not restore a blocked name, so it is not the name to expect.
     settings = _settings(cfg)
-    if name and (not naming.valid(name)
-                 or (name != settings.name and naming.Policy.load(settings).is_reserved(name))):
-        return ""        # a resident's own remembered name is its to keep
+    if name and not naming.valid(name):
+        return ""
+    if name:
+        policy = naming.Policy.load(settings)
+        # A resident's own remembered name is its to keep; a blocked one never is.
+        if policy.is_blocked(name) or (policy.is_resident(name) and name != settings.name):
+            return ""
     return name
 
 

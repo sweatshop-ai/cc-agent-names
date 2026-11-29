@@ -101,6 +101,12 @@ with tempfile.TemporaryDirectory() as tmp:
     check("a valid resident name longer than a roster name may be is still reserved",
           naming.Policy.load(cfg).is_reserved(long_name))
 
+with tempfile.TemporaryDirectory() as tmp:
+    cfg = state(tmp)
+    (cfg / "agent-names" / "residents.txt").write_bytes(b"Anna\n\xff\xfe\n")
+    check("a residents.txt that is not UTF-8 reserves nothing and does not raise",
+          naming.Policy.load(cfg).residents == frozenset())
+
 if failures:
     print(f"{len(failures)} failing: " + ", ".join(failures))
     raise SystemExit(1)

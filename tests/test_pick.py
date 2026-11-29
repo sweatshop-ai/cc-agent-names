@@ -110,6 +110,9 @@ check("an area roster leaves out a resident's name",
 check("CAN_NAME itself takes a resident's name, with no warning when nobody holds it",
       (lambda r: r.name == "Anna" and r.warnings == ())(d(rpolicy(), snap(), req(fixed="Anna"))))
 
+check("a session keeps its own Anna-2 when Anna becomes a resident (Anna-2 is not reserved)",
+      d(rpolicy(), snap(entry={"name": "Anna-2"}), req()).name == "Anna-2")
+
 # a blocked name's suffix is still blocked, with or without residents
 check("a blocked name's suffix is not kept as an own name (the blocklist's base-name rule holds)",
       d(policy(blocked={"anna"}), snap(entry={"name": "Anna-2", "assigned": True}), req()).name != "Anna-2")

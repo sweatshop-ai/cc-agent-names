@@ -86,6 +86,25 @@ def pick(settings, cwd, session_id, rec=None, running=False):
         return pick_name.Pick("")
 
 
+def clash_warnings(name, session_id):
+    """The resident clash for a name this session already holds: held live elsewhere,
+    or reserved by another session that is starting (its record is not written yet)."""
+    import pick_name
+    try:
+        live = {r["name"] for r in registry.live(CFG)
+                if r.get("name") and r.get("sessionId") != session_id}
+        held = memory.load_map(CFG / "agent-names" / "reservations.json").get(name)
+        now = time.time()
+        pending = set()
+        if held is not None:
+            at, sid = memory.reservation(held)
+            if now - at < memory.RESERVE_TTL and sid and sid != session_id:
+                pending = {name}
+        return pick_name.clash(name, live, live | pending)
+    except Exception:
+        return ()
+
+
 def release(name):
     memory.release(name, CFG)
 
@@ -170,8 +189,8 @@ def main():
         return                # refused: a blocked or invalid CAN_NAME is not a name
     if assigned and not naming.valid(assigned):
         assigned = None       # stored before names were validated, or by hand
-    if assigned and policy.is_reserved(assigned) and not (fixed and assigned == fixed):
-        if rec.get("name") == assigned:
+    if assigned and assigned != fixed and policy.is_reserved(assigned):
+        if rec.get("name") == assigned and not fixed:
             return        # running on it: left alone, and never told a blocked name
         assigned = None
     if not naming.needs_name(rec, policy, assigned, fixed, same_process):
@@ -186,7 +205,9 @@ def main():
         if policy.is_blocked(existing):
             return                # it keeps the name, but is never told it
         if existing and (event == "SessionStart" or new_to_it):
-            emit(existing, event)
+            # The shell wrapper named a resident at launch and threw the picker's
+            # words away; the clash is still there to be told.
+            emit(existing, event, clash_warnings(existing, session_id) if existing == fixed else ())
             if existing == assigned:
                 memory.mark_told(session_id, existing, CFG)
         return

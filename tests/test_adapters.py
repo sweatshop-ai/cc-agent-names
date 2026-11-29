@@ -61,7 +61,8 @@ def peer(cfg, proc, start, sid, name, source):
     return path
 
 
-def run_hook(env_extra, other_holder=None, broken=False, reserved=None):
+def run_hook(env_extra, other_holder=None, broken=False, reserved=None, named=None, assigned=None,
+             residents=None, source="user"):
     """Run the hook for a derived-label session; returns (rc, stdout, name in its peer file)."""
     with tempfile.TemporaryDirectory() as tmp:
         cfg = Path(tmp) / "cfg"
@@ -71,11 +72,17 @@ def run_hook(env_extra, other_holder=None, broken=False, reserved=None):
         if reserved:      # a session that is starting has reserved the name; no record yet
             (cfg / "agent-names" / "reservations.json").write_text(json.dumps(
                 {reserved: {"at": time.time(), "sid": "s-starting"}}))
+        if residents:
+            (cfg / "agent-names" / "residents.txt").write_text(residents)
+        if assigned:
+            (cfg / "agent-names" / "sessions.json").write_text(json.dumps(
+                {"s-h": {"name": assigned, "assigned": True}}))
         procs = []
         try:
             mine, start = sleeper()
             procs.append(mine)
-            path = peer(cfg, mine, start, "s-h", "derived-label", "derived")
+            path = (peer(cfg, mine, start, "s-h", named, source) if named
+                    else peer(cfg, mine, start, "s-h", "derived-label", "derived"))
             if other_holder:
                 other, ostart = sleeper()
                 procs.append(other)
@@ -114,12 +121,38 @@ check("a resident's clash with a reservation made before the record exists reach
       rc == 0 and name == "James" and "James is reserved by a session that is starting" in context,
       f"{rc} {name!r} {stdout!r}")
 
+# the shell wrapper named the resident at launch and discarded the picker's words
+rc, stdout, name = run_hook({"CAN_NAME": "James"}, reserved="James", named="James")
+context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"] if stdout.strip() else ""
+check("a resident the wrapper already named still hears the reservation clash",
+      name == "James" and "James is reserved by a session that is starting" in context,
+      f"{name!r} {stdout!r}")
+
+# an old assignment that became a resident's name does not stop CAN_NAME from applying
+rc, stdout, name = run_hook({"CAN_NAME": "Bob"}, named="Alice", assigned="Alice", residents="Alice\n",
+                              source="derived")
+check("CAN_NAME is applied over an old assignment that is now a resident's name",
+      name == "Bob", f"{name!r} {stdout!r}")
+
 rc, stdout, name = run_hook({}, broken=True)
 check("a picker that raises does not block the session: exit 0, no output, label kept",
       rc == 0 and stdout.strip() == "" and name == "derived-label", f"{rc} {stdout!r} {name!r}")
 rc, stdout, name = run_hook({})
 check("and the same session is named once the picker works",
       rc == 0 and name in ("Anna", "Bea", "Cleo"), f"{rc} {name!r}")
+
+# agent-name get: the caller's CAN_NAME is not the queried session's
+with tempfile.TemporaryDirectory() as tmp:
+    cfg = Path(tmp) / "cfg"
+    (cfg / "agent-names").mkdir(parents=True)
+    (cfg / "agent-names" / "blocklist.txt").write_text("Anna\n")
+    (cfg / "agent-names" / "residents.txt").write_text("Anna\n")
+    (cfg / "agent-names" / "sessions.json").write_text(json.dumps({"s-x": {"name": "Anna"}}))
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=str(cfg), HOME=tmp, CAN_NAME="Anna")
+    out = subprocess.run([sys.executable, str(ROOT / "scripts" / "agent_name.py"), "get", "s-x"],
+                         capture_output=True, text=True, timeout=30, env=env)
+    check("agent-name get never reports a blocked name, whatever the caller's CAN_NAME",
+          out.stdout.strip() == "", f"{out.stdout!r} {out.stderr!r}")
 
 # agent-name refuses a resident's name
 with tempfile.TemporaryDirectory() as tmp:
