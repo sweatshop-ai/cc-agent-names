@@ -197,11 +197,13 @@ def main():
     # CAN_NAME in the session's environment fixes its name, like an assigned one.
     fixed = (os.environ.get("CAN_NAME") or "").strip()
     assigned = agent_name.assigned(session_id, CFG)
-    # A fixed or assigned name that is now blocked is neither handed out nor
-    # announced to the model; the picker refuses it too.
+    # A blocked CAN_NAME is refused, as the picker refuses it. A blocked assigned
+    # name is dropped: the picker names the session otherwise.
     blocked = blocklist.load(CFG)
-    if any(n and blocklist.is_blocked(n, blocked) for n in (fixed, assigned)):
+    if fixed and blocklist.is_blocked(fixed, blocked):
         return
+    if assigned and blocklist.is_blocked(assigned, blocked):
+        assigned = None
     if not replaceable(rec, pool, assigned, fixed):
         # Already named -- by /rename, by us on an earlier start, by us on an
         # earlier prompt, or from outside with `agent-name set`. Tell the session
@@ -211,6 +213,8 @@ def main():
         # and a session never told answers peers under a name nobody uses.
         existing = rec.get("name") or ""
         new_to_it = existing == assigned and agent_name.told(session_id, CFG) != existing
+        if blocklist.is_blocked(existing, blocked):
+            return                # it keeps the name, but is never told it
         if existing and (event == "SessionStart" or new_to_it):
             emit(existing, event)
             if existing == assigned:

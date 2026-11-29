@@ -173,16 +173,16 @@ def release(name):
         pass
 
 
-def suffixed(pool, taken):
+def suffixed(pool, taken, blocked=frozenset()):
     """More sessions than names: suffix rather than collide."""
     base = random.choice(pool)
     n = 2
-    while f"{base}-{n}" in taken:
+    while f"{base}-{n}" in taken or f"{base}-{n}".casefold() in blocked:
         n += 1
     return f"{base}-{n}"
 
 
-def area_pick(area, taken, pool, in_areas, spoken_for):
+def area_pick(area, taken, pool, in_areas, spoken_for, blocked=frozenset()):
     """(name, joins): the first free name of the area's roster, or a newcomer.
 
     A newcomer comes when the roster is spent, and joins it for good. It is a
@@ -198,7 +198,7 @@ def area_pick(area, taken, pool, in_areas, spoken_for):
     if not newcomers:
         # An empty roster (a malformed one reads as []) borrows no area's name.
         own = area["roster"] or [n for n in pool if n not in in_areas]
-        return (suffixed(own, taken | in_areas) if own else None), False
+        return (suffixed(own, taken | in_areas, blocked) if own else None), False
     return random.choice([n for n in newcomers if n not in spoken_for] or newcomers), True
 
 
@@ -298,7 +298,7 @@ def main():
         elif mine and mine not in taken:
             chosen = mine                          # this session's own name, free
         elif area is not None:
-            chosen, joins = area_pick(area, taken, pool, in_areas, spoken_for)
+            chosen, joins = area_pick(area, taken, pool, in_areas, spoken_for, blocked)
             if chosen is None:
                 return                             # nothing to hand out
             if joins:
@@ -316,7 +316,7 @@ def main():
                 projects[key] = {"name": chosen, "last_used": int(now)}
                 save_map(projects_file, projects)
         else:
-            chosen = suffixed(pool, taken)
+            chosen = suffixed(pool, taken, blocked)
 
         if per_project and remembered == chosen:
             projects[key]["last_used"] = int(now)

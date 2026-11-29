@@ -238,6 +238,11 @@ check("a blocklist in a foreign encoding blocks nothing and crashes nothing",
       out.returncode == 0 and out.stdout.strip() == "Zed", repr((out.returncode, out.stderr[-200:])))
 c.close()
 
+c = Cfg(roster=["Anna"], blocked=["anna-2"])
+c.write("reservations.json", {"Anna": {"at": time.time(), "sid": "x"}})
+check("the overflow suffix skips an explicitly blocked name", c.pick("s-o9") == "Anna-3")
+c.close()
+
 print()
 if failures:
     print(f"{len(failures)} failing: " + ", ".join(failures))
