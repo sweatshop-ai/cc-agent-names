@@ -44,7 +44,8 @@ import agent_name  # noqa: E402
 import areas  # noqa: E402
 import registry  # noqa: E402
 import blocklist  # noqa: E402
-from blocklist import base_name  # noqa: E402
+import naming  # noqa: E402
+from naming import base_name  # noqa: E402
 
 # A reservation only has to cover the gap between choosing a name and Claude
 # writing its peer file -- a second or two. After that the peer file itself says
@@ -63,9 +64,6 @@ state = cfg / "agent-names"
 # caller that asks twice about the same state (adopt_all's preview, then its run)
 # gets the same answer. Unset, each pick is a fresh roll, as it always was.
 rng = random.Random(os.environ["CAN_SEED"]) if os.environ.get("CAN_SEED") else random
-names_file = Path(os.environ.get("CAN_NAMES") or (state / "names.txt"))
-if not names_file.is_file():
-    names_file = Path(__file__).resolve().parent.parent / "data" / "names.txt"
 
 
 def reservation(entry):
@@ -132,21 +130,6 @@ def save_map(path, data):
         os.replace(tmp, path)
     except OSError:
         pass
-
-
-def load_pool(blocked):
-    seen, pool = set(), []
-    try:
-        with names_file.open(encoding="utf-8") as fh:
-            for line in fh:
-                name = line.strip()
-                if (name and not name.startswith("#") and name not in seen
-                        and not blocklist.is_blocked(name, blocked)):
-                    seen.add(name)
-                    pool.append(name)
-    except OSError:
-        return []
-    return pool
 
 
 def release(name):
@@ -233,17 +216,15 @@ def main():
 
         cwd = os.environ.get("CAN_CWD") or os.getcwd()
         areas_file = areas.path_of(state)
-        known_areas = areas.load(areas_file)
-        area_name, area = areas.match(cwd, known_areas)
-        in_areas = areas.names(known_areas)
-        # Read under the lock, so the pool and the blocklist are one snapshot.
-        blocked = blocklist.load(cfg)
-        pool = load_pool(blocked)
-        if area is not None:
-            # A blocked name stays on the roster file but is never handed out
-            # from it; it still counts in in_areas, so no other area takes it.
-            area = dict(area, roster=[n for n in area["roster"]
-                                      if not blocklist.is_blocked(n, blocked)])
+        # Read under the lock, so the pool, the areas and the blocklist are one
+        # snapshot. A blocked name stays on an area's roster file but is never
+        # handed out from it; it still counts in in_areas, so no other area
+        # takes it.
+        policy = naming.Policy.load(cfg)
+        area_name, area = policy.area_for(cwd)
+        in_areas = policy.in_areas
+        blocked = policy.blocked
+        pool = policy.pool
         fixed = (os.environ.get("CAN_NAME") or "").strip()
         if fixed and blocklist.is_blocked(fixed, blocked):
             return                                 # a resident's blocked name is refused

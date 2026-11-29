@@ -30,8 +30,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import agent_name  # noqa: E402
-import areas  # noqa: E402
 import blocklist  # noqa: E402
+import naming  # noqa: E402
 import registry  # noqa: E402
 
 # Claude Code writes the peer file at startup; the hook can win the race.
@@ -52,23 +52,6 @@ NAMED_KINDS = ("interactive", "bg")
 HERE = Path(__file__).resolve().parent
 PICK = HERE.parent / "scripts" / "pick_name.py"
 CFG = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
-
-
-def roster():
-    """The names this plugin hands out.
-
-    A job's name has no nameSource to check -- Claude Code writes the label
-    without one -- so membership of the roster is what distinguishes a name we
-    gave from a label we should replace. Names on an area roster count too.
-    """
-    cfg_names = CFG / "agent-names" / "names.txt"
-    path = cfg_names if cfg_names.is_file() else (HERE.parent / "data" / "names.txt")
-    in_areas = areas.names_in(CFG / "agent-names")
-    try:
-        with path.open(encoding="utf-8") as fh:
-            return in_areas | {ln.strip() for ln in fh if ln.strip() and not ln.startswith("#")}
-    except OSError:
-        return in_areas
 
 
 def peer_file(session_id):
@@ -114,7 +97,7 @@ def release(name):
         pass
 
 
-def replaceable(rec, pool, assigned=None, fixed=""):
+def replaceable(rec, policy, assigned=None, fixed=""):
     """True when this session's current name is Claude Code's, not a person's.
 
     Two shapes of machine name exist. An interactive session carries
@@ -136,17 +119,15 @@ def replaceable(rec, pool, assigned=None, fixed=""):
     if source in MACHINE:
         return True
     # A suffix (`Leila-2`) is ours when its base is: more sessions than names.
-    name = rec.get("name") or ""
-    root, _, n = name.rpartition("-")
-    return name not in pool and not (n.isdigit() and root in pool)
+    return not policy.ours(rec.get("name"))
 
 
-def write_name(path, name, pool, fixed="", assigned=None):
+def write_name(path, name, policy, fixed="", assigned=None):
     """Replace the name in place, atomically -- never a half-written peer file."""
     try:
         with path.open(encoding="utf-8") as fh:
             fresh = json.load(fh)
-        if not replaceable(fresh, pool, assigned, fixed):
+        if not replaceable(fresh, policy, assigned, fixed):
             return False          # someone named it while we were choosing
         fresh["name"] = name
         fresh.pop("nameSource", None)
@@ -206,7 +187,7 @@ def main():
     # A new id on a process we have seen is /clear: the name goes with it.
     agent_name.carry(session_id, rec, CFG)
 
-    pool = roster()
+    policy = naming.Policy.load(CFG)
     # CAN_NAME in the session's environment fixes its name, like an assigned one.
     fixed = (os.environ.get("CAN_NAME") or "").strip()
     assigned = agent_name.assigned(session_id, CFG)
@@ -223,7 +204,7 @@ def main():
             and rec.get("nameSource") not in MACHINE
             and blocklist.is_blocked(rec["name"], blocked)):
         return                # running on a name since blocked: left alone, not announced
-    if not replaceable(rec, pool, assigned, fixed):
+    if not replaceable(rec, policy, assigned, fixed):
         # Already named -- by /rename, by us on an earlier start, by us on an
         # earlier prompt, or from outside with `agent-name set`. Tell the session
         # what it is called at its start; repeating it on every prompt would be
@@ -246,7 +227,7 @@ def main():
                 running=same_process)
     if not name:
         return
-    if write_name(path, name, pool, fixed, assigned):
+    if write_name(path, name, policy, fixed, assigned):
         # The peer file now says the name is taken, so the reservation that
         # covered the gap has nothing left to cover. Dropping it here is what
         # keeps a short-lived session from locking its project out of its own

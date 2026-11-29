@@ -34,9 +34,8 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import areas  # noqa: E402
+import naming  # noqa: E402
 import registry  # noqa: E402
-from pick_name import base_name  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 MACHINE_NAMED = ("derived", "auto", "collision")
@@ -77,25 +76,6 @@ def pick(cwd, session_id="", rec=None):
     return out.stdout.strip()
 
 
-def roster():
-    """The names this plugin hands out: the files pick_name.py reads, areas included."""
-    override = cfg / "agent-names" / "names.txt"
-    path = override if override.is_file() else (HERE.parent / "data" / "names.txt")
-    in_areas = areas.names_in(cfg / "agent-names")
-    try:
-        with path.open(encoding="utf-8") as fh:
-            return in_areas | {ln.strip() for ln in fh if ln.strip() and not ln.startswith("#")}
-    except OSError:
-        return in_areas
-
-
-def ours(name, pool):
-    """Whether the plugin handed this name out: a roster name, or one suffixed
-    off it (`Anna-2`) when the roster was spent."""
-    name = name or ""
-    return name in pool or base_name(name) in pool
-
-
 def remembered(session_id):
     """The name the picker last gave this session, or None (sessions.json)."""
     try:
@@ -106,7 +86,7 @@ def remembered(session_id):
     return entry.get("name") if isinstance(entry, dict) else None
 
 
-def is_ours(rec, pool):
+def is_ours(rec, policy):
     """Whether the plugin handed this session the name it carries.
 
     The very name the picker recorded for this session, whatever Claude Code
@@ -117,7 +97,7 @@ def is_ours(rec, pool):
     name = rec.get("name")
     if name and remembered(rec.get("sessionId")) == name:
         return True
-    return rec.get("nameSource") not in MACHINE_NAMED and ours(name, pool)
+    return rec.get("nameSource") not in MACHINE_NAMED and policy.ours(name)
 
 
 def copy_state(src, dst):
@@ -218,7 +198,7 @@ def main():
 def adopt(dry=False, quiet=False):
     """Rename every live session that still has a machine name; returns what was
     renamed as (session id, old name, new name)."""
-    pool = roster()
+    policy = naming.Policy.load(cfg)
     done = []
     skipped = 0
     # Live sessions only: a peer file its session left behind has nobody to
@@ -229,7 +209,7 @@ def adopt(dry=False, quiet=False):
             continue
         # A background job carries a label with no nameSource, so roster
         # membership is the only signal that the name is already ours.
-        if is_ours(rec, pool):
+        if is_ours(rec, policy):
             skipped += 1
             continue
         if rec.get("nameSource") == "user":
