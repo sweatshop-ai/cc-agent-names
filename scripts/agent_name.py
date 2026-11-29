@@ -137,6 +137,41 @@ def mark_told(session_id, name, cfg=None):
     _locked(cfg, mark)
 
 
+def carry(session_id, rec, cfg=None):
+    """Keep a session's name across a change of session id.
+
+    `/clear` gives the running process a new id (measured on Claude Code
+    2.1.326); the peer file is rewritten in place and an assigned name is put
+    back to a derived label. What identifies the conversation across it is the
+    process: its pid and start time. The start time is what makes it safe, as
+    the kernel reuses pids.
+
+    Every call stamps this process onto the session's entry. When the id has
+    no entry yet, the entry of the same process under an earlier id is copied
+    to it. The earlier entry stays: a resume of that id still gets its name.
+    """
+    pid, start = rec.get("pid"), str(rec.get("procStart") or "")
+    if not session_id or not pid or not start:
+        return
+
+    def stamp(sessions):
+        entry = sessions.get(session_id)
+        if not isinstance(entry, dict):
+            found = [e for e in sessions.values()
+                     if isinstance(e, dict) and e.get("name")
+                     and e.get("pid") == pid and e.get("procStart") == start]
+            if not found:
+                return False
+            prior = max(found, key=lambda e: e.get("last_used") or 0)
+            entry = sessions[session_id] = {k: prior[k] for k in
+                                            ("name", "assigned", "told") if k in prior}
+            entry["last_used"] = int(time.time())
+        elif entry.get("pid") == pid and entry.get("procStart") == start:
+            return False
+        entry["pid"], entry["procStart"] = pid, start
+    _locked(cfg, stamp)
+
+
 def forget(session_id, cfg=None):
     def drop(sessions):
         if session_id not in sessions:

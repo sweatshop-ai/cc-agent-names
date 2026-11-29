@@ -192,6 +192,9 @@ def main():
     if rec.get("kind") not in NAMED_KINDS:
         return
 
+    # A new id on a process we have seen is /clear: the name goes with it.
+    agent_name.carry(session_id, rec, CFG)
+
     pool = roster()
     # CAN_NAME in the session's environment fixes its name, like an assigned one.
     fixed = (os.environ.get("CAN_NAME") or "").strip()
@@ -220,6 +223,7 @@ def main():
         # keeps a short-lived session from locking its project out of its own
         # name on the next launch.
         release(name)
+        agent_name.carry(session_id, rec, CFG)   # the pick just rewrote the entry
         emit(name, event)
         if name == assigned:
             agent_name.mark_told(session_id, name, CFG)
