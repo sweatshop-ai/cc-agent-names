@@ -10,6 +10,10 @@
   ends with a plan id; `adopt_all.py --plan ID` rehearses first and refuses,
   writing nothing, if the sessions changed since the preview. The preview's
   copy of the state follows symlinks instead of keeping them.
+
+- **Codex sessions get a name from the shared registry**: `scripts/codex_session.py`
+  reserves one on `SessionStart` and releases it on `SessionEnd`; a bad session id or
+  a missing Codex process is a one-line error. See "Codex sessions" in the README.
 - **The status line labels a boss and a concierge**: `Anton [boss]`, `Fatima [concierge]`.
   Display only; the name in the peer record, `ListAgents` and `SendMessage` stays bare.
 
@@ -84,7 +88,7 @@ The plugin moves to the sweatshop-ai org, and a session stops being renamed
 mid-conversation.
 
 - **The plugin lives at `sweatshop-ai/cc-agent-names` now.** The repo moved out
-  of the `thinkingtoo` org, so the marketplace is named `sweatshop-ai` and the
+  of its earlier org, so the marketplace is named `sweatshop-ai` and the
   install line is `/plugin install agent-names@sweatshop-ai`. GitHub redirects
   the old URL, so existing clones and `git pull` keep working untouched. Anyone
   who added the marketplace under the old name has to add it again -- a
