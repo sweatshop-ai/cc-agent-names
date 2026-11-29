@@ -367,8 +367,7 @@ session already holds it; that override is by design.
 
 On `SessionStart` it reserves a name and prints it for Codex to read; on
 `SessionEnd` it releases it. The record is `sessions/codex-<pid>-<session id>.json`
-in the Claude config directory, so `agent-name` and the status line see it like
-any other peer. A session id outside `[A-Za-z0-9_-]{1,128}`, a hook with no
+in the Claude config directory, so the name picker counts its name as taken, like any other live peer. A session id outside `[A-Za-z0-9_-]{1,128}`, a hook with no
 Codex ancestor, a Codex process that has already exited and input the hook
 cannot read each print one line to stderr and exit 1, with no file written.
 
