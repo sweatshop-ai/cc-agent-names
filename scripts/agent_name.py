@@ -176,7 +176,13 @@ def claim(sessions, session_id, pid, start, cfg=None):
         return False        # a late caller for an id the process has left
     entry = sessions.get(session_id)
     changed = False
-    if not isinstance(entry, dict) or "pid" not in entry:
+    stale = isinstance(entry, dict) and "pid" in entry and (
+        entry.get("pid") != pid or entry.get("procStart") != start)
+    if stale:
+        # A resume: the same id in a new process. The stamp names the exited one.
+        entry["pid"], entry["procStart"] = pid, start
+        changed = True
+    elif not isinstance(entry, dict) or "pid" not in entry:
         # No entry, or one made without knowing the process: this id has not
         # claimed it yet, so the earlier id's entry is its own.
         prior = [(sid, e) for sid, e in sessions.items()

@@ -337,6 +337,24 @@ check("resume (same id, new process) keeps the name",
       life.name("w2") == "reviewer-1", repr(life.name("w2")))
 life.close()
 
+# --- resume, then /clear in the resumed process ----------------------------------
+
+life = Life()
+life.start("w", "s-1")
+life.fire("s-1", "SessionStart")
+life.agent_name("set", "s-1", "reviewer-1")
+life.fire("s-1", "UserPromptSubmit")
+life.real["w"].kill()
+life.real["w"].wait()
+life.path("w").unlink()
+life.start("w2", "s-1")
+life.fire("s-1", "SessionStart", "resume")
+life.clear("w2", "s-2")
+life.fire("s-2", "SessionStart", "clear")
+check("the first /clear after a resume keeps the name",
+      life.name("w2") == "reviewer-1", repr(life.name("w2")))
+life.close()
+
 # --- a fork is another session, beside its parent -------------------------------
 
 life = Life()
