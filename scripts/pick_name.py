@@ -157,6 +157,19 @@ def area_pick(area, taken, pool, in_areas, spoken_for, rng, blocked=frozenset())
     return rng.choice([n for n in newcomers if n not in spoken_for] or newcomers), True
 
 
+def clash(name, live, taken):
+    """What a resident is told when its name is already in use: a tuple, empty if free.
+
+    `live` holds the names of live sessions, `taken` those and the reservations of
+    sessions that are starting (their record is not written yet).
+    """
+    if name in live:
+        return (f"{name} is held by a live session; two sessions now answer to it",)
+    if name in taken:
+        return (f"{name} is reserved by a session that is starting; two sessions will answer to it",)
+    return ()
+
+
 def decide(policy, snap, request, rng):
     """The name for this request, and what choosing it changes. No I/O.
 
@@ -167,7 +180,7 @@ def decide(policy, snap, request, rng):
     fixed = request.fixed
     if fixed and not policy.allowed(fixed):
         return Decision()                    # a resident's blocked or invalid name is refused
-    pool, in_areas, blocked = policy.pool, policy.in_areas, policy.blocked
+    pool, in_areas, blocked = policy.pool, policy.in_areas, policy.reserved
     area_name, area = policy.area_for(request.cwd)
     taken, spoken_for = snap.taken, snap.spoken_for
 
@@ -175,7 +188,7 @@ def decide(policy, snap, request, rng):
     # Editing a name out of names.txt is how you retire it, and blocklist.txt is
     # how you keep one out of a roster you do not own. A preference recorded
     # before that must not resurrect it.
-    if remembered and (remembered not in pool or policy.is_blocked(remembered)
+    if remembered and (remembered not in pool or policy.is_reserved(remembered)
                        or not naming.valid(remembered)):
         remembered = None
 
@@ -191,11 +204,10 @@ def decide(policy, snap, request, rng):
     # session is the exception: it is handed back its own name, blocked or not.
     if mine and not naming.valid(mine):
         mine = None                  # stored before names were validated, or by hand
-    elif mine and policy.is_blocked(mine):
+    elif mine and policy.is_reserved(mine):
         if not request.running:
             mine = None
-    elif mine and (not entry.get("assigned") and base_name(mine) not in pool
-                   and base_name(mine) not in in_areas):
+    elif mine and (not entry.get("assigned") and not policy.on_roster(mine)):
         mine = None
     if not pool and not fixed and not (area and area["roster"]) and not mine:
         return Decision()                    # nothing to hand out
@@ -205,8 +217,7 @@ def decide(policy, snap, request, rng):
         # A resident's name, set in its environment: the same on every run,
         # held or not, and no roster or project is consulted.
         chosen = fixed
-        if fixed in snap.live:
-            warnings = (f"{fixed} is held by a live session; two sessions now answer to it",)
+        warnings = clash(fixed, snap.live, snap.taken)
     elif mine and mine not in taken:
         chosen = mine                        # this session's own name, free
     elif area is not None:

@@ -31,7 +31,9 @@ whole pool of names, `names.txt`). The next session takes the first free
 one; a spent roster grows by a name no area holds, kept for good.
 
 **Resident** — a session whose environment carries `CAN_NAME`: it registers as
-that name on every run, with no roster draw.
+that name on every run, with no roster draw. `agent-names/residents.txt`
+reserves resident names: no other session is given one while the resident is
+offline.
 
 **Blocklist** — `agent-names/blocklist.txt`, names never to hand out. Subtracted
 from the active roster; `Anna` blocks `Anna-2`. It outranks a remembered or

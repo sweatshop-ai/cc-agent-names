@@ -384,8 +384,13 @@ name. **Linux only**: it finds the Codex process through `/proc`,
 and on a system without it the hook exits 1 with `Linux only (needs /proc)`.
 
 `whois` run from a Codex session names it; if two Codex threads share one app-server process it says it cannot tell which is yours. A Claude resident started with `CAN_NAME` keeps its fixed name even when a Codex
-session (or another Claude session) already holds it; the picker then says so on
-stderr.
+session (or another Claude session) already holds it, or has just reserved it; the
+session is told so in its context.
+
+To keep a resident's name from every other session while the resident is offline,
+list it in `agent-names/residents.txt` (one name per line, like `names.txt`). No
+session without `CAN_NAME`, Claude or Codex, is drawn, restored or suffixed onto
+such a name, and `agent-name set` refuses it. Without the file nothing changes.
 
 On `SessionStart` it reserves a name and prints it for Codex to read; on
 `SessionEnd` it releases it. The record is `sessions/codex-<pid>-<session id>.json`

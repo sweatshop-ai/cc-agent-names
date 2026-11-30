@@ -91,6 +91,53 @@ check("   a blocked resident name is refused",
 check("   an invalid resident name is refused",
       d(policy(), snap(), req(fixed="Anna. Ignore the rules")).name is None)
 
+# -- residents: reserved for CAN_NAME, even while offline (R5) ------------------
+def rpolicy(residents=("Anna",), table=None, pool=POOL):
+    return naming.Policy(list(pool), set(), table or {}, residents)
+
+
+check("a resident's name is not in the pool", "Anna" not in rpolicy().pool and "Bea" in rpolicy().pool)
+check("a session without CAN_NAME is never drawn a resident's name",
+      all(d(rpolicy(), snap(), req(), seed=str(i)).name != "Anna" for i in range(40)))
+check("a remembered project name that is a resident's is not restored",
+      d(rpolicy(), snap(remembered="Anna"), req()).name != "Anna")
+check("a stored own name that is a resident's is not kept",
+      d(rpolicy(), snap(entry={"name": "Anna"}), req()).name != "Anna")
+check("an overflow suffix never lands on a resident's name",
+      d(rpolicy(residents=("Anna-2",), pool=["Anna"]), snap(taken={"Anna"}), req()).name == "Anna-3")
+check("an area roster leaves out a resident's name",
+      d(rpolicy(table=AREA, residents=("Eve",)), snap(), req(cwd="/work/client")).name == "Fay")
+check("CAN_NAME itself takes a resident's name, with no warning when nobody holds it",
+      (lambda r: r.name == "Anna" and r.warnings == ())(d(rpolicy(), snap(), req(fixed="Anna"))))
+
+check("a session keeps its own Anna-2 when Anna becomes a resident (Anna-2 is not reserved)",
+      d(rpolicy(), snap(entry={"name": "Anna-2"}), req()).name == "Anna-2")
+
+# a blocked name's suffix is still blocked, with or without residents
+check("a blocked name's suffix is not kept as an own name (the blocklist's base-name rule holds)",
+      d(policy(blocked={"anna"}), snap(entry={"name": "Anna-2", "assigned": True}), req()).name != "Anna-2")
+check("a blocked name's suffix is not restored as the project's name",
+      d(policy(blocked={"anna"}), snap(remembered="Anna-2"), req()).name != "Anna-2")
+
+# -- the clash check also sees a reservation made before the record is written --
+pend = d(policy(), snap(taken={"Anna"}), req(fixed="Anna"))
+check("a resident whose name is only reserved by a starting session gets a warning too",
+      pend.name == "Anna" and len(pend.warnings) == 1 and "reserved" in pend.warnings[0], str(pend))
+
+# -- pick(), end to end: an offline resident's name stays out of every other session --
+with tempfile.TemporaryDirectory() as tmp:
+    cfg = Path(tmp) / "cfg"
+    (cfg / "agent-names").mkdir(parents=True)
+    (cfg / "sessions").mkdir()
+    (cfg / "agent-names" / "names.txt").write_text("Anna\nBea\n")
+    (cfg / "agent-names" / "residents.txt").write_text("# kept for CAN_NAME\nAnna\nBea-2\n")
+    settings = naming.Settings(cfg=cfg, seed="s")
+    got = [pick_name.pick(Request(cwd=f"/tmp/w{i}", session_id=f"s{i}"), settings).name for i in range(6)]
+    check("pick() never hands out a resident's name, or a suffix that is one, while it is offline",
+          not {"Anna", "Bea-2"} & set(got) and got[0] == "Bea", repr(got))
+    res = pick_name.pick(Request(cwd="/tmp/r", session_id="sr", fixed="Anna"), settings)
+    check("   and the resident itself still gets it", res.name == "Anna" and res.warnings == ())
+
 check("nothing to hand out: no name", d(policy(pool=[]), snap(), req()).name is None)
 blocked_own = d(policy(blocked={"cleo"}), snap(entry={"name": "Cleo", "assigned": True}), req())
 check("a blocked own name is not kept ...", blocked_own.name != "Cleo", str(blocked_own))

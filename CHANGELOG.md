@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Residents' names stay reserved while they are offline (R5)**: an optional `agent-names/residents.txt` (one name per line) keeps those names out of the pool, area rosters, remembered names and overflow suffixes for every session without `CAN_NAME`, Claude or Codex, and `agent-name set` refuses them. `CAN_NAME` itself still takes the name. A resident whose name another session has only reserved (its record not written yet) now gets the clash warning too, not only one whose name a live session holds.
+
 - **Shorter texts for agents**: the context a session receives at start is 51
   tokens instead of 75 (187 characters instead of 314, `cl100k_base`), with the
   same name, address and reply rule. The `agent-names` skill is rewritten against

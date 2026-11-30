@@ -81,6 +81,32 @@ check("adopt_all no longer builds a roster of its own",
       "def roster" not in src and "def ours" not in src and "naming.Policy.load" in src)
 
 print()
+with tempfile.TemporaryDirectory() as tmp:
+    cfg = state(tmp)
+    (cfg / "agent-names" / "residents.txt").write_text("# kept\nBea\nnot valid!\nZed\n")
+    p = naming.Policy.load(cfg)
+    check("residents come from residents.txt; an entry that is not a valid name is dropped",
+          p.residents == {"Bea", "Zed"}, repr(p.residents))
+    check("a resident's name leaves the pool and is reserved in any case",
+          p.pool == ["Anna", "Cleo"] and p.is_reserved("BEA") and p.is_resident("Zed")
+          and not p.is_reserved("Anna"))
+    check("a resident's name is still allowed(): CAN_NAME may take it", p.allowed("Bea"))
+    check("without the file nothing changes",
+          naming.Policy.load(state(tmp + "/x")).residents == frozenset())
+
+with tempfile.TemporaryDirectory() as tmp:
+    cfg = state(tmp)
+    long_name = "L" * 31
+    (cfg / "agent-names" / "residents.txt").write_text(long_name + "\n")
+    check("a valid resident name longer than a roster name may be is still reserved",
+          naming.Policy.load(cfg).is_reserved(long_name))
+
+with tempfile.TemporaryDirectory() as tmp:
+    cfg = state(tmp)
+    (cfg / "agent-names" / "residents.txt").write_bytes(b"Anna\n\xff\xfe\n")
+    check("a residents.txt that is not UTF-8 reserves nothing and does not raise",
+          naming.Policy.load(cfg).residents == frozenset())
+
 if failures:
     print(f"{len(failures)} failing: " + ", ".join(failures))
     raise SystemExit(1)
