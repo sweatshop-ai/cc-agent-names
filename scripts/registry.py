@@ -14,6 +14,8 @@ A session is live when all of these hold:
   `procStart`, so a pid the kernel has handed to another process does not
   count. A record without `procStart` is not live;
 - the process is not a zombie;
+- a Codex record that names a terminal client (`clientPid`, `clientStart`) has
+  that client alive too, by the same pid and start-time test;
 - a session started from a terminal (`entrypoint == "cli"`) still has a
   controlling terminal. Closing the window orphans the process rather than
   ending it, and an orphan answers every other test like a working session.
@@ -122,7 +124,50 @@ def is_live(rec, proc="/proc"):
         return False
     if rec.get("entrypoint") == "cli" and fields[4] == "0":
         return False
+    if rec.get("clientPid") is not None and not _client_alive(rec, proc):
+        return False
     return True
+
+
+def comm(pid, proc="/proc"):
+    """The process's command name (`/proc/<pid>/comm`), or "" when there is none."""
+    try:
+        return (Path(proc) / str(int(pid)) / "comm").read_text().strip()
+    except (OSError, TypeError, ValueError, OverflowError):
+        return ""
+
+
+def cwd(pid, proc="/proc"):
+    """The process's working directory, or None when it cannot be read."""
+    try:
+        return os.readlink(Path(proc) / str(int(pid)) / "cwd")
+    except (OSError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def pids(proc="/proc"):
+    """Every pid /proc lists."""
+    try:
+        return [int(e.name) for e in Path(proc).iterdir() if e.name.isdigit()]
+    except OSError:
+        return []
+
+
+def _alive(pid, start, proc):
+    """Whether this pid still runs the process that started at `start`, not a zombie."""
+    fields = _stat(pid, proc)
+    return bool(fields and len(fields) >= 20 and fields[0] != "Z"
+                and fields[19] == str(start))
+
+
+def _client_alive(rec, proc):
+    """A Codex record names the terminal client that owns its session.
+
+    Codex keeps a session in its app-server after the terminal that opened it
+    has gone, so the app-server's pid outlives the session. The record's
+    `clientPid` and `clientStart` are that terminal process.
+    """
+    return _alive(rec.get("clientPid"), rec.get("clientStart"), proc)
 
 
 def live(cfg=None, proc="/proc"):
@@ -180,16 +225,18 @@ def sessions_of(pid, cfg=None, proc="/proc"):
     return [rec for rec in _files_of(pid, cfg) if is_live(rec, proc)]
 
 
-def _belonging(info, cfg):
+def _belonging(info, cfg, proc="/proc"):
     """The records that belong to the process `info` (from `process()`) describes.
 
     A record belongs when it is filed under the pid and its `procStart` is the
     start time in `info`, so a leftover file from an earlier owner of a reused
-    pid never does. Liveness beyond that (a terminal, a zombie) is not asked: the
-    caller is running below this process.
+    pid never does, nor one whose terminal client (`clientPid`) has gone. Liveness
+    beyond that (a terminal, a zombie) is not asked: the caller is running below
+    this process.
     """
     return [rec for rec in _files_of(info["pid"], cfg)
-            if rec.get("procStart") and str(rec["procStart"]) == info["start"]]
+            if rec.get("procStart") and str(rec["procStart"]) == info["start"]
+            and (rec.get("clientPid") is None or _client_alive(rec, proc))]
 
 
 def by_sid(session_id, cfg=None, proc="/proc"):
@@ -230,7 +277,7 @@ def own_sessions(pid=None, cfg=None, proc="/proc", env=None):
     seen = set()
     while info and info["pid"] not in seen:
         seen.add(info["pid"])
-        found = _belonging(info, cfg)
+        found = _belonging(info, cfg, proc)
         if found:
             return found
         parent = info["ppid"]

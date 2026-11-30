@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1 (2026-11-30)
+
+- **A Codex session's name is released when its terminal closes (#35)**: Codex keeps a session in its app-server after the terminal that opened it exits, and it does not run `SessionEnd` then (the hook runs on archive or delete, on a normal Codex close, or 30 idle minutes after the last client leaves). The record was filed under the app-server's pid, which stays alive, so a finished session held its name for as long as the server ran. The record now also names the terminal client (`clientPid`, `clientStart`): the `codex` ancestor that has a controlling terminal, or else the newest unclaimed `codex` terminal process in the session's cwd. `registry.is_live` and `own_sessions` require that client to be alive, so a finished session stops holding its name and `whois` stops counting it.
+- **Codex records of finished sessions are swept**: each Codex hook deletes the `codex-*.json` records that are no longer live (dead app-server pid, as the pre-0.9.0 record was, or dead client). Claude's peer files are never touched.
+
 ## 0.9.0 (2026-11-30)
 
 - **Residents' names stay reserved while they are offline (R5)**: an optional `agent-names/residents.txt` (one name per line) keeps those names out of the pool, area rosters, remembered names and overflow suffixes for every session without `CAN_NAME`, Claude or Codex, and `agent-name set` refuses them. `CAN_NAME` itself still takes the name. A resident whose name another session has only reserved (its record not written yet) now gets the clash warning too, not only one whose name a live session holds.

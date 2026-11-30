@@ -11,8 +11,11 @@ vendored copy of it.
 **Live session** — a registry record whose pid exists, whose `/proc/<pid>/stat`
 start time equals the record's `procStart`, that is not a zombie, and that —
 when started from a terminal (`entrypoint: cli`) — still has a controlling
-terminal. A suspended (Ctrl-Z) session is live. A record without `procStart`
-is not.
+terminal. A Codex record that names a terminal client (`clientPid`,
+`clientStart`) is live only while that client is too, by the same two tests: a
+Codex session outlives its terminal in the app-server, so the app-server's pid
+says nothing about it. A suspended (Ctrl-Z) session is live. A record without
+`procStart` is not.
 
 **Name** — the `name` field of a registry record. This plugin picks it and
 writes it; others read it, and set it only through `bin/agent-name`.
