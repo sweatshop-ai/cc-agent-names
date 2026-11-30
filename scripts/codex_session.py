@@ -6,12 +6,15 @@ and a session's remembered name apply to Codex exactly as they do to Claude.
 The record is written as `sessions/codex-<pid>-<session id>.json`, where every
 reader of the registry finds it like any other peer.
 """
+import contextlib
 import dataclasses
+import fcntl
 import json
 import os
 from pathlib import Path
 import re
 import sys
+import time
 
 import memory
 import naming
@@ -77,11 +80,17 @@ def sweep():
     """
     for path in sorted((CFG / "sessions").glob("codex-*.json")):
         try:
-            rec = json.loads(path.read_text(encoding="utf-8"))
+            text = path.read_text(encoding="utf-8")
+            rec = json.loads(text)
         except (OSError, ValueError):
             continue
         if isinstance(rec, dict) and rec.get("kind") == "codex" and not registry.is_live(rec, PROC):
-            path.unlink(missing_ok=True)
+            # A hook for a resumed session may have rewritten the file since it was read.
+            try:
+                if path.read_text(encoding="utf-8") == text:
+                    path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def pick(sid, cwd):
@@ -109,6 +118,29 @@ def _taken_clients(own_path):
     return taken
 
 
+@contextlib.contextmanager
+def _claiming():
+    """Serialise choosing a client and writing the record, so two sessions starting
+    together under one app-server cannot both claim the same terminal. Waits at most
+    3 seconds (Codex gives the hook 5) and then goes on without the lock."""
+    (CFG / "sessions").mkdir(parents=True, exist_ok=True)
+    fd = os.open(CFG / "sessions" / ".codex-claim.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    locked = False
+    try:
+        deadline = time.monotonic() + 3
+        while not locked:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+            except OSError:
+                if time.monotonic() > deadline:
+                    break
+                time.sleep(0.02)
+        yield
+    finally:
+        os.close(fd)          # closing releases the lock
+
+
 def update(event, sid, cwd, pid, client=False):
     """`client`: False to look for the terminal client, None for none, or (pid, start)."""
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid):
@@ -122,24 +154,26 @@ def update(event, sid, cwd, pid, client=False):
     if not info or info["state"] == "Z":
         raise RuntimeError("Codex process is no longer live")
 
-    for existing in registry.sessions_of(pid, CFG, PROC):
-        if existing["path"] == str(record):
+    with _claiming():
+        existing = next((e for e in registry.sessions_of(pid, CFG, PROC)
+                         if e["path"] == str(record)), None)
+        # A 0.9.0 record has no client: it is bound now, keeping its name.
+        if existing and existing.get("clientPid") is not None:
             return existing["name"]
-
-    if client is False:
-        client = client_for(cwd, pid, _taken_clients(str(record)))
-    name = pick(sid, cwd)
-    record.parent.mkdir(parents=True, exist_ok=True)
-    # One temp file per hook process: two SessionStart handlers may run at once.
-    tmp = record.with_suffix(f".{os.getpid()}.tmp")
-    body = {
-        "pid": pid, "procStart": info["start"], "sessionId": sid,
-        "cwd": cwd, "name": name, "kind": "codex", "entrypoint": "codex",
-    }
-    if client:
-        body["clientPid"], body["clientStart"] = client[0], str(client[1])
-    tmp.write_text(json.dumps(body), encoding="utf-8")
-    tmp.replace(record)
+        if client is False:
+            client = client_for(cwd, pid, _taken_clients(str(record)))
+        name = existing["name"] if existing else pick(sid, cwd)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        # One temp file per hook process: two SessionStart handlers may run at once.
+        tmp = record.with_suffix(f".{os.getpid()}.tmp")
+        body = {
+            "pid": pid, "procStart": info["start"], "sessionId": sid,
+            "cwd": cwd, "name": name, "kind": "codex", "entrypoint": "codex",
+        }
+        if client:
+            body["clientPid"], body["clientStart"] = client[0], str(client[1])
+        tmp.write_text(json.dumps(body), encoding="utf-8")
+        tmp.replace(record)
     release(name)           # the record now says the name is taken
     return name
 

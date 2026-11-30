@@ -412,6 +412,38 @@ class CodexSession(unittest.TestCase):
         self.assertTrue(self.record("keeper").exists())
         self.assertTrue(claude.exists())              # not Codex: never touched
 
+    def test_a_resumed_0_9_0_record_gets_its_client_and_keeps_its_name(self):
+        self.roster.write_text("Anna\n", encoding="utf-8")
+        old = {"pid": self.codex.pid, "procStart": self._start(self.codex.pid),
+               "sessionId": SID, "cwd": "/tmp/project", "name": "Anna", "kind": "codex",
+               "entrypoint": "codex"}
+        self.record().write_text(json.dumps(old))
+        tui = self._other()
+        self.assertEqual(self._start_with_client(SID, self.codex.pid, tui), "Anna")
+        rec = json.loads(self.record().read_text())
+        self.assertEqual((rec["name"], rec["clientPid"]), ("Anna", tui.pid))
+        self._stop(tui)
+        self.assertEqual(self._pick_for_claude(), "Anna")
+
+    def test_a_sweep_leaves_a_record_rewritten_since_it_was_read(self):
+        stale = self._stale_record()
+        fresh = json.loads(stale.read_text())
+        fresh.update(pid=self.codex.pid, procStart=self._start(self.codex.pid))
+        code = ("import sys; sys.path.insert(0, %r); import codex_session as c\n"
+                "from pathlib import Path\n"
+                "c.registry.is_live = lambda rec, proc: False\n"
+                "orig = Path.read_text\n"
+                "def swap(path, *a, **k):\n"
+                "    text = orig(path, *a, **k)\n"
+                "    if str(path) == %r: open(%r, 'w').write(%r)\n"
+                "    return text\n"
+                "Path.read_text = swap\n"
+                "c.sweep()\n") % (str(ROOT / "scripts"), str(stale), str(stale), json.dumps(fresh))
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                           env=self.env, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(stale.exists())
+
     def test_an_end_sweeps_too(self):
         stale = self._stale_record()
         self.assertEqual(self.hook("SessionEnd").returncode, 0)

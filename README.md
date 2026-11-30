@@ -409,7 +409,11 @@ Limits: a session whose cwd differs from its terminal's has no client and lives 
 long as its app-server; two terminals started in one directory may swap clients,
 which changes which of the two names is released first, never how many are held;
 a `/new` inside one terminal keeps the earlier session's name until the terminal
-closes.
+closes, and a `/new` from the older of two terminals in one directory may be bound
+to the newer one; a terminal in the same directory that is connected to a different
+app-server can be taken as the client of a session that has none, because a hook
+under a shared app-server cannot see which terminal is connected to it. Two sessions
+starting at the same moment are told apart by a short lock.
 
 Wire it in `~/.codex/hooks.json`:
 
