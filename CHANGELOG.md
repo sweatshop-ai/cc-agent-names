@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (2026-11-30)
 
 - **Residents' names stay reserved while they are offline (R5)**: an optional `agent-names/residents.txt` (one name per line) keeps those names out of the pool, area rosters, remembered names and overflow suffixes for every session without `CAN_NAME`, Claude or Codex, and `agent-name set` refuses them. `CAN_NAME` itself still takes the name. A resident whose name another session has only reserved (its record not written yet) now gets the clash warning too, not only one whose name a live session holds.
 
