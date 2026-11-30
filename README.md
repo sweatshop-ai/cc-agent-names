@@ -383,7 +383,7 @@ Codex too; `CAN_NAME` does not, so a Codex session never takes a resident's
 name. **Linux only**: it finds the Codex process through `/proc`,
 and on a system without it the hook exits 1 with `Linux only (needs /proc)`.
 
-`whois` run from a Codex session names it; if two Codex threads share one app-server process it says it cannot tell which is yours. A Claude resident started with `CAN_NAME` keeps its fixed name even when a Codex
+`whois` run from a Codex session names it; if two Codex threads share one app-server process it says it cannot tell which is yours (the tool process runs below the app-server, which does not say which thread called). When one of the two ends, the other is named again. A Claude resident started with `CAN_NAME` keeps its fixed name even when a Codex
 session (or another Claude session) already holds it, or has just reserved it; the
 session is told so in its context.
 
@@ -397,6 +397,19 @@ On `SessionStart` it reserves a name and prints it for Codex to read; on
 in the Claude config directory, so the name picker counts its name as taken, like any other live peer. A session id outside `[A-Za-z0-9_-]{1,128}`, a hook with no
 Codex ancestor, a Codex process that has already exited and input the hook
 cannot read each print one line to stderr and exit 1, with no file written.
+
+Codex keeps a session in its app-server after the terminal that opened it has
+closed, and runs `SessionEnd` only on archive or delete, a normal Codex close, or
+30 idle minutes after the last client leaves. So the record also names the
+terminal client that owns the session (`clientPid`, `clientStart`): the `codex`
+ancestor with a controlling terminal, otherwise the newest `codex` terminal process
+in the session's cwd that no live record has taken. A record is live only while
+that client is, and every Codex hook deletes the records that are not live.
+Limits: a session whose cwd differs from its terminal's has no client and lives as
+long as its app-server; two terminals started in one directory may swap clients,
+which changes which of the two names is released first, never how many are held;
+a `/new` inside one terminal keeps the earlier session's name until the terminal
+closes.
 
 Wire it in `~/.codex/hooks.json`:
 
