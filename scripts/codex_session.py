@@ -29,7 +29,10 @@ def codex_pid():
     parent = os.getppid()
     # ancestors() ends with PID 1, which counts: Codex is PID 1 in a container.
     for pid in [parent, *registry.ancestors(parent, PROC)]:
-        if registry.comm(pid, PROC).startswith("codex"):     # also the release binaries, codex-x86_64-...
+        comm = registry.comm(pid, PROC)
+        if not comm:
+            break                       # unreadable: nothing above it is trusted
+        if comm.startswith("codex"):     # also the release binaries, codex-x86_64-...
             return pid
     raise RuntimeError("No Codex ancestor for the naming hook")
 

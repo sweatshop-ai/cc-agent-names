@@ -61,6 +61,7 @@ def lstart(pid):
 hide_proc()
 tmp = tempfile.TemporaryDirectory()
 cfg = Path(tmp.name) / "cfg"
+os.environ["CLAUDE_CONFIG_DIR"] = str(cfg)
 (cfg / "sessions").mkdir(parents=True)
 (cfg / "agent-names").mkdir()
 (cfg / "agent-names" / "names.txt").write_text("Anna\n")
