@@ -170,6 +170,18 @@ def clash(name, live, taken):
     return ()
 
 
+def resident_clash(name, rec, cfg):
+    """`clash` for a resident already running on its name, read without the lock.
+
+    The shell wrapper names a resident at launch and drops what the picker said,
+    so the hook asks again. A reservation with no session id is the wrapper's
+    own for this very launch, and is not a clash.
+    """
+    live = live_names(cfg, rec.get("sessionId") or "")
+    pending = {n for n, sid in memory.reserved_by_others(rec, cfg).items() if sid}
+    return clash(name, live, live | pending)
+
+
 def decide(policy, snap, request, rng):
     """The name for this request, and what choosing it changes. No I/O.
 
@@ -271,22 +283,18 @@ def pick(request, settings):
 
         # The same process under an earlier id is this session: /clear gives a
         # new id, not a new conversation. The callers say which process it is.
+        # Its reservations, and those of earlier ids of this process, are its
+        # own: the status line can adopt the same session twice inside the
+        # window, and the second pass would otherwise find the name it just
+        # chose already spoken for. Read before claim moves the process stamp.
         pid, start = request.pid, request.procstart
-        mine_sids = {sid, (sessions.get(sid) or {}).get("from") if isinstance(
-            sessions.get(sid), dict) else None}
-        if sid and pid.isdigit() and start:
-            # What an earlier id of this process reserved is this session's too.
-            mine_sids |= {s for s, e in sessions.items() if isinstance(e, dict)
-                          and e.get("pid") == int(pid) and e.get("procStart") == start}
-            if m.claim(sid, int(pid), start):
-                m.save_sessions()
+        known = pid.isdigit() and start
+        others = m.held_by_others(sid, pid if known else None, start, now)
+        if sid and known and m.claim(sid, int(pid), start):
+            m.save_sessions()
 
-        # A session's own reservation must not count against it. The statusline
-        # can adopt the same session twice inside the window, and the second pass
-        # would otherwise find the name it just chose already spoken for.
         live = live_names(cfg, sid)
-        taken = live | {n for n, e in held.items()
-                        if not sid or memory.reservation(e)[1] not in mine_sids}
+        taken = live | set(others)
         entry = (sessions.get(sid) or {}) if sid else {}
         snap = Snapshot(
             taken=taken, live=live, entry=entry,

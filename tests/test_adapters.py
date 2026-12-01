@@ -42,8 +42,11 @@ def peer(cfg, proc, start, sid, name, source):
 
 
 def run_hook(env_extra, other_holder=None, reserved=None, named=None, assigned=None,
-             residents=None, source="user"):
-    """Run the hook for a derived-label session; returns (rc, stdout, name in its peer file)."""
+             residents=None, source="user", reserved_before_clear=False):
+    """Run the hook for a derived-label session; returns (rc, stdout, name in its peer file).
+
+    `reserved_before_clear`: the reservation is this process's own, made under the
+    id it had before a /clear."""
     with tempfile.TemporaryDirectory() as tmp:
         cfg = Path(tmp) / "cfg"
         (cfg / "agent-names").mkdir(parents=True)
@@ -61,6 +64,13 @@ def run_hook(env_extra, other_holder=None, reserved=None, named=None, assigned=N
         try:
             mine, start = sleeper()
             procs.append(mine)
+            if reserved_before_clear:
+                state = cfg / "agent-names"
+                state.joinpath("reservations.json").write_text(json.dumps(
+                    {reserved: {"at": time.time(), "sid": "s-before-clear"}}))
+                state.joinpath("sessions.json").write_text(json.dumps(
+                    {"s-before-clear": {"name": reserved, "last_used": int(time.time()),
+                                        "pid": mine.pid, "procStart": start}}))
             path = (peer(cfg, mine, start, "s-h", named, source) if named
                     else peer(cfg, mine, start, "s-h", "derived-label", "derived"))
             if other_holder:
@@ -105,6 +115,14 @@ context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"] if stdou
 check("a resident the wrapper already named still hears the reservation clash",
       name == "James" and "James is reserved by a session that is starting" in context,
       f"{name!r} {stdout!r}")
+
+# /clear gives the resident a new id; the reservation its earlier id made is its own
+rc, stdout, name = run_hook({"CAN_NAME": "James"}, reserved="James", named="James",
+                              reserved_before_clear=True)
+context = json.loads(stdout)["hookSpecificOutput"]["additionalContext"] if stdout.strip() else ""
+check("a resident after /clear is not warned about its own pre-clear reservation",
+      name == "James" and "Your name in this session is James" in context
+      and "reserved by" not in context, f"{name!r} {stdout!r}")
 
 # an old assignment that became a resident's name does not stop CAN_NAME from applying
 rc, stdout, name = run_hook({"CAN_NAME": "Bob"}, named="Alice", assigned="Alice", residents="Alice\n",

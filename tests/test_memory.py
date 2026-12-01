@@ -84,6 +84,27 @@ with tempfile.TemporaryDirectory() as tmp:
         pass
     check("and a free lock is taken at once", True)
 
+# -- names held by other sessions --
+now = 1_000_000.0
+held = {"Own": {"at": now, "sid": "s-new"}, "PreClear": {"at": now, "sid": "s-old"},
+        "Other": {"at": now, "sid": "s-x"}, "Wrapper": {"at": now, "sid": ""},
+        "Old": now, "Expired": {"at": now - memory.RESERVE_TTL - 1, "sid": "s-x"}}
+sessions = {"s-new": {"name": "Own", "pid": 42, "procStart": "7"},
+            "s-old": {"name": "PreClear", "pid": 42, "procStart": "7"}}
+others = memory.held_by_others(held, sessions, "s-new", 42, "7", now)
+check("held by others: another session's reservation, and one that belongs to nobody",
+      others == {"Other": "s-x", "Wrapper": "", "Old": ""}, repr(others))
+check("   not this session's, nor its process's under the id it had before /clear",
+      "Own" not in others and "PreClear" not in others)
+others = memory.held_by_others(held, {"s-new": {"name": "Own", "from": "s-old"}}, "s-new", now=now)
+check("   the id a /clear came from counts as this session's without the process",
+      "PreClear" not in others, repr(others))
+others = memory.held_by_others(held, sessions, "s-new", 43, "7", now)
+check("   another process with the same entries' ids is not this session",
+      "PreClear" in others, repr(others))
+check("   a session with no id has no reservation of its own",
+      set(memory.held_by_others(held, sessions, "", now=now)) == set(held) - {"Expired"})
+
 print()
 if failures:
     print(f"{len(failures)} failing: " + ", ".join(failures))

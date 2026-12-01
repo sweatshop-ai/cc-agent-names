@@ -5,6 +5,9 @@ Two operations, for the four callers that touch a Claude peer record:
     name_session(path, rec, settings)   the hook, the status line and adopt_all
     set_name(session_id, name, cfg)     `agent-name set`
 
+and `resident_clash(rec, settings)`, for the hook to warn a resident the shell
+wrapper named before Claude started.
+
 `name_session` decides whether the session in `rec` needs a name of ours, picks
 one, writes it into the peer file and returns what the caller tells or shows. It
 never raises: a failed pick, a busy lock or an unreadable file is no name.
@@ -150,6 +153,16 @@ def _pick(rec, settings, running):
         return pick_name.pick(request, settings)
     except Exception:            # Busy, or a state file the picker cannot read
         return pick_name.Pick("")
+
+
+def resident_clash(rec, settings):
+    """What a resident the shell wrapper already named is told about its name:
+    held by a live session, or reserved by another that is starting. Never raises."""
+    import pick_name
+    try:
+        return pick_name.resident_clash(settings.name, rec, settings.cfg)
+    except Exception:
+        return ()
 
 
 WRITTEN, REFUSED, FAILED = "written", "refused", "failed"

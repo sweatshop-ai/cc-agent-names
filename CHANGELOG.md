@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 (2026-12-01)
 
 - **One adapter names a Claude session**: the SessionStart hook, the status line, `adopt_all` and `agent-name set` now go through `scripts/claude_session.py` (`name_session`, `set_name`) instead of each reading the peer record, picking, writing and releasing on their own. Only `naming.py` reads `nameSource`.
 - **The status line and `adopt_all` no longer leave a reservation behind**: they release it once the name is in the peer file, as the hook did, so a name they hand out is not locked away from the next launch for 30 seconds. They also carry the name across `/clear`.
 - **An empty `CLAUDE_CONFIG_DIR` is the default directory for the status line too**: it used to read it as the current directory.
 - **The status line names any record Claude Code labelled**, background jobs included, by the same test as the hook.
+- **A resident is no longer warned about its own reservation after `/clear`**: `/clear` gives the session a new id, and the hook took the reservation the same process made under its earlier id for another session's. `memory.held_by_others` now answers which names other sessions hold, for the picker and the hook alike, and the hook no longer reads `reservations.json` itself.
 
 ## 0.9.1 (2026-11-30)
 

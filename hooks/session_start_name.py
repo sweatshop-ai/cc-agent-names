@@ -56,25 +56,6 @@ def peer_file(session_id, cfg):
         time.sleep(WAIT_STEP)
 
 
-def clash_warnings(name, session_id, cfg):
-    """The resident clash for a name this session already holds: held live elsewhere,
-    or reserved by another session that is starting (its record is not written yet)."""
-    import pick_name
-    try:
-        live = {r["name"] for r in registry.live(cfg)
-                if r.get("name") and r.get("sessionId") != session_id}
-        held = memory.load_map(Path(cfg) / "agent-names" / "reservations.json").get(name)
-        now = time.time()
-        pending = set()
-        if held is not None:
-            at, sid = memory.reservation(held)
-            if now - at < memory.RESERVE_TTL and sid and sid != session_id:
-                pending = {name}
-        return pick_name.clash(name, live, live | pending)
-    except Exception:
-        return ()
-
-
 def context(name, warnings=()):
     text = (
         f"Your name in this session is {name}. Peers see you as \"{name}\" in "
@@ -130,7 +111,7 @@ def main():
     if not named.new and named.name == settings.name:
         # The shell wrapper named a resident at launch and threw the picker's
         # words away; the clash is still there to be told.
-        warnings = clash_warnings(named.name, session_id, cfg)
+        warnings = claude_session.resident_clash(rec, settings)
     emit(named.name, event, warnings)
     if named.assigned:
         memory.mark_told(session_id, named.name, cfg)
