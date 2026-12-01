@@ -178,7 +178,9 @@ def session_name(data):
     rec = registry.by_sid(sid, current.cfg) if sid else None
     if not rec:
         return ""
-    found = claude_session.name_session(rec.pop("path"), rec, current).name
+    # Nothing from naming (a kind we do not name, a failed pick, a lost race):
+    # the session is still called what its record says.
+    found = claude_session.name_session(rec.pop("path"), rec, current).name or rec.get("name") or ""
     # Don't echo the conversation title back at the user.
     return "" if found == data.get("session_name") else found
 

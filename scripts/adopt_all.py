@@ -50,7 +50,7 @@ elif _args not in ([], ["--dry-run"]):
     sys.exit("usage: adopt_all.py [--dry-run | --plan ID]")
 
 
-def resident(rec):
+def carries_its_name(rec):
     """Whether the session carries the very name the picker recorded for it.
 
     That is how a resident started with CAN_NAME (James, on no roster) is told
@@ -161,7 +161,7 @@ def adopt(dry=False, quiet=False):
     # answer to the name.
     for rec in registry.live(cfg):
         path = rec.pop("path")
-        if resident(rec):
+        if carries_its_name(rec):
             skipped += 1
             continue
         old = rec.get("name") or "?"

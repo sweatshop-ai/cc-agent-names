@@ -127,6 +127,14 @@ check("an empty CLAUDE_CONFIG_DIR is the default directory for the status line t
       f"{box.name('s-1')!r} {out.stdout!r}")
 box.close()
 
+# A record naming leaves alone still shows its own label in the status line.
+box = Box()
+box.start("s-t", kind="task", name="fix-the-login-bug")
+out = box.statusline("s-t")
+check("the status line shows the label of a session it does not name",
+      "fix-the-login-bug" in out.stdout and box.name("s-t") == "fix-the-login-bug", repr(out.stdout))
+box.close()
+
 
 # --- in process: claude_session itself -------------------------------------------
 
