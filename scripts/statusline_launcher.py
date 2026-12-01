@@ -140,15 +140,7 @@ def add(state):
     ours = command_for(state)
     new = {"type": "command", "command": ours, "padding": 0}
     settings_path = state.parent / "settings.json"
-    had_none = load(settings_path).get("statusLine") is None
     current = set_status_line(settings_path, lambda line: new if line is None else line)
-    if had_none and command_of(current) == ours:
-        # An inner command remembered from an earlier install is not brought back.
-        config = load(state / "config.json")
-        if config.pop("statusline", None) is not None:
-            config.pop("statusline_original", None)
-            config.pop("fast", None)
-            write_atomic(state / "config.json", json.dumps(config, indent=2))
     if command_of(current) == ours:
         print(f"The status line shows the session name. Undo: python3 {ours} --remove")
     else:

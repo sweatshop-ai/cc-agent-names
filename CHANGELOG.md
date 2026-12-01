@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.11.1 (2026-12-01)
+
+- **`statusline.py --add` no longer deletes the inner status line from `agent-names/config.json`**: where an older `install.sh` had left `statusline`, `statusline_original` and `fast`, `--add` removed all three, so the bar shrank to the name alone and the user's own command was lost. `--add` now writes only the `statusLine` key of `settings.json`, and `--remove` takes only that key out, so both files come back as they were.
+
 ## 0.11.0 (2026-12-01)
 
 - **A plugin install can put the name in the status line with one command**: Claude Code takes no `statusLine` from a plugin, so the first session after a user-scope install says to run `agent-names/statusline.py --add`. It adds the line only where there is none (backup `settings.json.bak-an`) and keeps working across plugin updates; `--remove` or `./uninstall.sh` takes it out. The hook itself never writes `settings.json`. The shipped hook command now runs from a path with a space.

@@ -332,6 +332,23 @@ def add_that_fails(cfg):
           "disk full" in r.stderr and our_config(cfg).get("statusline") == "echo mine", r.stderr)
 
 
+def add_keeps_config(cfg):
+    """A config.json an older install.sh left: the user's own bar, remembered."""
+    hook(cfg, plugin(cfg))
+    mine = {"statusline": "echo MYBAR", "statusline_original": "npx -y ccstatusline@latest",
+            "fast": True, "other": {"kept": 1}}
+    (cfg / "agent-names" / "config.json").write_text(json.dumps(mine))
+    before = snapshot(cfg)
+    run(cfg, "--add")
+    check("--add keeps every key of config.json it does not own", our_config(cfg) == mine,
+          str(our_config(cfg)))
+    check("and the bar is the user's own, plus the name", bar(cfg) == "Yuki \u2502 MYBAR", bar(cfg))
+    run(cfg, "--remove")
+    check("--remove gives back settings.json and config.json as they were",
+          json.loads(before) == settings(cfg) and our_config(cfg) == mine,
+          f"{settings(cfg)} {our_config(cfg)}")
+
+
 def hand_set_cache_path(cfg):
     root = plugin(cfg)
     put_settings(cfg, {"statusLine": {"type": "command",
@@ -345,7 +362,7 @@ for fn in (fresh_install, existing_status_line, plugin_update, disabled_plugin, 
            linked_settings, install_sh_after_add, install_sh_over_other_spellings,
            hook_after_install_sh, failed_install_sh, uninstall_sh, mode_restored,
            shipped_command, cached_pipeline, launcher_pipeline, project_disabled,
-           add_that_fails, hand_set_cache_path):
+           add_that_fails, add_keeps_config, hand_set_cache_path):
     case(fn)
 
 print()
