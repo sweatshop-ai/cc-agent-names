@@ -17,6 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+import registry  # noqa: E402
 import naming  # noqa: E402
 
 ADOPT = ROOT / "scripts" / "adopt_all.py"
@@ -79,9 +80,9 @@ tmp.cleanup()
 
 def job(cfg, sid, name, source=None):
     proc = subprocess.Popen(["sleep", "120"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    stat = Path(f"/proc/{proc.pid}/stat").read_text()
+    start = registry.process(proc.pid)["start"]
     r = {"pid": proc.pid, "sessionId": sid, "cwd": "/tmp/proj", "kind": "bg", "name": name,
-         "procStart": stat[stat.rindex(")") + 2:].split()[19]}
+         "procStart": start}
     if source:
         r["nameSource"] = source
     path = cfg / "sessions" / f"{proc.pid}.json"

@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+import fake_processes  # noqa: E402
 import whois  # noqa: E402
 
 failures = []
@@ -21,13 +22,6 @@ def check(label, condition, detail=""):
     print(f"{'ok  ' if condition else 'FAIL'} {label}{'' if condition else '  -- ' + detail}")
     if not condition:
         failures.append(label)
-
-
-def process(proc, pid, start, ppid=1):
-    d = proc / str(pid)
-    d.mkdir()
-    rest = ["S", str(ppid), "0", "0", "0"] + ["0"] * 14 + [str(start)] + ["0"] * 30
-    (d / "stat").write_text(f"{pid} (codex) " + " ".join(rest) + "\n")
 
 
 def codex(cfg, pid, sid, name, start):
@@ -40,9 +34,8 @@ with tempfile.TemporaryDirectory() as tmp:
     base = Path(tmp)
     cfg, proc = base / "claude", base / "proc"
     (cfg / "sessions").mkdir(parents=True)
-    proc.mkdir()
-    process(proc, 100, 5000)
-    process(proc, 500, 7, ppid=100)
+    fake_processes.add(proc, 100, 5000, tty=0)
+    fake_processes.add(proc, 500, 7, tty=0, ppid=100)
     codex(cfg, 100, "s1", "Cora", 5000)
     check("whois names a Codex session from a script below it",
           whois.own_name(pid=500, cfg=cfg, proc=proc, env={}) == "Cora")

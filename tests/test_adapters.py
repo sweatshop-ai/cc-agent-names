@@ -13,6 +13,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import registry  # noqa: E402
 HOOK = ROOT / "hooks" / "session_start_name.py"
 
 failures = []
@@ -29,8 +31,7 @@ for var in ("CAN_NAMES", "CAN_BLOCKLIST", "CAN_AREAS", "CAN_NAME", "CAN_SEED"):
 
 def sleeper():
     proc = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    stat = Path(f"/proc/{proc.pid}/stat").read_text()
-    return proc, stat[stat.rindex(")") + 2:].split()[19]
+    return proc, registry.process(proc.pid)["start"]
 
 
 def peer(cfg, proc, start, sid, name, source):

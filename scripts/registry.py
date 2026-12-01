@@ -10,8 +10,7 @@ exists says only that a session *was* there.
 A session is live when all of these hold:
 
 - its pid exists;
-- `/proc/<pid>/stat` field 22 (the start time) equals the record's
-  `procStart`, so a pid the kernel has handed to another process does not
+- the process's start time equals the record's `procStart`, so a pid the kernel has handed to another process does not
   count. A record without `procStart` is not live;
 - the process is not a zombie;
 - a Codex record that names a terminal client (`clientPid`, `clientStart`) has
@@ -21,6 +20,11 @@ A session is live when all of these hold:
   ending it, and an orphan answers every other test like a working session.
 
 A stopped process (Ctrl-Z) is live: its terminal is still there.
+
+`process(pid)` is where all of that is read. Where there is a /proc it reads
+`/proc/<pid>/stat`, and the start time is field 22. Where there is none (macOS)
+it asks `ps`, and the start time is the text of `LC_ALL=C TZ=UTC ps -o lstart=`.
+Both are what Claude Code itself writes into `procStart` on that system.
 
 Records are returned as Claude Code wrote them, plus `path`. This module only
 reads; it never writes or deletes a peer file.
@@ -35,7 +39,7 @@ Used as a CLI from shell scripts:
 As a library, besides `live`, `by_sid`, `by_pid`, `own` and `is_live`: `own_sessions(pid)`
 (every record of the session a process runs under, several when it is ambiguous),
 `process(pid)` and `ancestors(pid)`
-read /proc without a client having to parse it, and `sessions_of(pid)` lists
+describe a process without a client having to ask the system itself, and `sessions_of(pid)` lists
 every live record under one pid, Claude's `<pid>.json` and Codex's
 `codex-<pid>-<session id>.json` alike.
 
@@ -44,6 +48,7 @@ Vendored into agentview and claude-boss; the master copy is in cc-agent-names.
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -54,38 +59,70 @@ def config_dir(cfg=None):
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
 
 
-def _stat(pid, proc):
-    """The fields after the command in /proc/<pid>/stat, or None."""
-    try:
-        text = (Path(proc) / str(int(pid)) / "stat").read_text(encoding="utf-8")
-        # The command sits in parentheses and may itself hold spaces and
-        # parentheses, so the fields are counted from the last one.
-        return text[text.rindex(")") + 2:].split()
-    except (OSError, TypeError, ValueError, OverflowError):
-        return None
+PS = "/bin/ps"
+
+
+def has_proc(proc="/proc"):
+    """Whether processes are described under `proc` (not on macOS)."""
+    return Path(proc).is_dir()
 
 
 def process(pid, proc="/proc"):
-    """What /proc says about a pid, or None when there is no such process.
+    """What the system says about a pid, or None when there is no such process.
 
-    A dict with `pid`, `state` (the letter /proc shows: S, R, T, Z...), `ppid`,
-    `start` (the start time, as the string a record keeps in `procStart`) and
-    `tty` (the controlling terminal's device number, 0 for none).
+    A dict with `pid`, `state` (a letter: S, R, T, Z..., which `ps` may follow
+    with flags), `ppid`, `start` (the start time, as the string a record keeps in
+    `procStart`) and `tty` (0 for no controlling terminal, non-zero otherwise).
     """
-    fields = _stat(pid, proc)
-    if not fields or len(fields) < 20:
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return _from_proc(pid, proc) if has_proc(proc) else _from_ps(pid)
+
+
+def _from_proc(pid, proc):
+    try:
+        text = (Path(proc) / str(pid) / "stat").read_text(encoding="utf-8")
+        # The command sits in parentheses and may itself hold spaces and
+        # parentheses, so the fields are counted from the last one.
+        fields = text[text.rindex(")") + 2:].split()
+        return {"pid": pid, "state": fields[0], "ppid": int(fields[1]),
+                "tty": int(fields[4]), "start": fields[19]}
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _from_ps(pid):
+    if pid < 1:
         return None
     try:
-        return {"pid": int(pid), "state": fields[0], "ppid": int(fields[1]),
-                "tty": int(fields[4]), "start": fields[19]}
-    except ValueError:
+        os.kill(pid, 0)              # a dead pid is not worth starting `ps` for
+    except PermissionError:
+        pass                         # alive, and someone else's
+    except (OSError, OverflowError):
         return None
+    try:
+        # One -o per column: BSD ps reads the rest of `-o a=,b=` as a header.
+        out = subprocess.run(
+            [PS, "-o", "ppid=", "-o", "state=", "-o", "tty=", "-o", "lstart=", "-p", str(pid)],
+            capture_output=True, text=True, timeout=2,
+            env=dict(os.environ, LC_ALL="C", TZ="UTC"))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.match(r"\s*(\d+)\s+(\S+)\s+(\S+)\s+(\S.*?)\s*$", out.stdout)
+    if out.returncode != 0 or not found:
+        return None
+    ppid, state, tty, start = found.groups()
+    # No terminal is "??" on macOS and "?" with procps.
+    return {"pid": pid, "state": state, "ppid": int(ppid),
+            "tty": 0 if set(tty) <= {"?", "-"} else 1, "start": start}
 
 
 def ancestors(pid, proc="/proc"):
     """The pids above this one, parent first, up to and including pid 1.
 
-    The walk stops at the first pid with no /proc entry, and at a pid it has
+    The walk stops at the first pid with no process, and at a pid it has
     already seen, so a loop in a fake or damaged tree ends too. Empty when `pid`
     itself is gone.
     """
@@ -115,14 +152,10 @@ def records(cfg=None):
 
 
 def is_live(rec, proc="/proc"):
-    fields = _stat(rec.get("pid"), proc)
-    if not fields or len(fields) < 20:
+    info = _running(rec.get("pid"), rec.get("procStart"), proc)
+    if info is None:
         return False
-    if not rec.get("procStart") or fields[19] != str(rec["procStart"]):
-        return False
-    if fields[0] == "Z":
-        return False
-    if rec.get("entrypoint") == "cli" and fields[4] == "0":
+    if rec.get("entrypoint") == "cli" and info["tty"] == 0:
         return False
     if rec.get("clientPid") is not None and not _client_alive(rec, proc):
         return False
@@ -153,11 +186,12 @@ def pids(proc="/proc"):
         return []
 
 
-def _alive(pid, start, proc):
-    """Whether this pid still runs the process that started at `start`, not a zombie."""
-    fields = _stat(pid, proc)
-    return bool(fields and len(fields) >= 20 and fields[0] != "Z"
-                and fields[19] == str(start))
+def _running(pid, start, proc):
+    """`process(pid)` while it is still the one that started at `start`, not a zombie."""
+    info = process(pid, proc) if start else None
+    if info is None or info["state"].startswith("Z") or info["start"] != str(start):
+        return None
+    return info
 
 
 def _client_alive(rec, proc):
@@ -167,7 +201,7 @@ def _client_alive(rec, proc):
     has gone, so the app-server's pid outlives the session. The record's
     `clientPid` and `clientStart` are that terminal process.
     """
-    return _alive(rec.get("clientPid"), rec.get("clientStart"), proc)
+    return _running(rec.get("clientPid"), rec.get("clientStart"), proc) is not None
 
 
 def live(cfg=None, proc="/proc"):
@@ -269,8 +303,7 @@ def own_sessions(pid=None, cfg=None, proc="/proc", env=None):
     the same instant, and then reads the child again: a parent that is not
     still the child's parent was replaced while we looked, and the walk ends
     rather than answer for a stranger. When the walk finds nothing, Claude
-    Code's own `CLAUDE_CODE_SESSION_ID` is asked, and only a live record answers
-    (any record, where there is no /proc to ask).
+    Code's own `CLAUDE_CODE_SESSION_ID` is asked, and only a live record answers.
     """
     pid = os.getpid() if pid is None else int(pid)
     child = info = process(pid, proc)
@@ -290,10 +323,7 @@ def own_sessions(pid=None, cfg=None, proc="/proc", env=None):
         child = info
     sid = (os.environ if env is None else env).get("CLAUDE_CODE_SESSION_ID")
     rec = by_sid(sid, cfg, proc) if sid else None
-    if rec is None:
-        return []
-    # Without /proc (macOS) liveness cannot be asked; the session id is then all there is.
-    return [rec] if not Path(proc).is_dir() or is_live(rec, proc) else []
+    return [rec] if rec is not None and is_live(rec, proc) else []
 
 
 def own(pid=None, cfg=None, proc="/proc", env=None):
