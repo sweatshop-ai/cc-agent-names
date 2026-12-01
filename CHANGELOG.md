@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **One adapter names a Claude session**: the SessionStart hook, the status line, `adopt_all` and `agent-name set` now go through `scripts/claude_session.py` (`name_session`, `set_name`) instead of each reading the peer record, picking, writing and releasing on their own. Only `naming.py` reads `nameSource`.
+- **The status line and `adopt_all` no longer leave a reservation behind**: they release it once the name is in the peer file, as the hook did, so a name they hand out is not locked away from the next launch for 30 seconds. They also carry the name across `/clear`.
+- **An empty `CLAUDE_CONFIG_DIR` is the default directory for the status line too**: it used to read it as the current directory.
+- **The status line names any record Claude Code labelled**, background jobs included, by the same test as the hook.
+
 ## 0.9.1 (2026-11-30)
 
 - **A Codex session's name is released when its terminal closes (#35)**: Codex keeps a session in its app-server after the terminal that opened it exits, and it does not run `SessionEnd` then (the hook runs on archive or delete, on a normal Codex close, or 30 idle minutes after the last client leaves). The record was filed under the app-server's pid, which stays alive, so a finished session held its name for as long as the server ran. The record now also names the terminal client (`clientPid`, `clientStart`): the `codex` ancestor that has a controlling terminal, or else the newest unclaimed `codex` terminal process in the session's cwd. `registry.is_live` and `own_sessions` require that client to be alive, so a finished session stops holding its name and `whois` stops counting it.

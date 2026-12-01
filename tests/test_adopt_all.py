@@ -245,66 +245,8 @@ lap.adopt("--dry-run", extra={"CAN_AREAS": str(roster)})
 check("and leaves one that exists as it was", roster.read_bytes() == before)
 lap.close()
 
-# --- an owner's /rename between read and write is not reverted ------------------
-
-HARNESS = """
-import json, sys
-sys.argv = ["adopt_all.py"]
-sys.path.insert(0, {scripts!r})
-import adopt_all
-from pathlib import Path
-peer = Path({peer!r})
-
-def pick(cwd, session_id="", rec=None):
-    rec = json.loads(peer.read_text())
-    if {mode!r} == "rename":
-        rec.update(name="Custom", nameSource="user")
-    elif {mode!r} == "same":
-        sessions = Path({peer!r}).parent.parent / "agent-names" / "sessions.json"
-        sessions.write_text(json.dumps({{rec["sessionId"]: {{"name": rec["name"]}}}}))
-        return rec["name"]
-    elif {mode!r} == "swap":
-        rec["sessionId"] = "another-session"
-    elif {mode!r} == "relabel":
-        rec["name"] = "relabelled-by-claude"
-    else:
-        rec["updatedAt"] = 99
-    peer.write_text(json.dumps(rec))
-    return "Zed"
-
-adopt_all.pick = pick
-adopt_all.adopt()
-"""
-
-
-def interleaved(mode):
-    lap = Laptop()
-    sid = lap.start(source="derived")
-    script = HARNESS.format(scripts=str(ROOT / "scripts"), peer=str(lap.peer(sid)), mode=mode)
-    run = subprocess.run([sys.executable, "-c", script], env=lap.env(), capture_output=True,
-                         text=True, timeout=30)
-    rec = lap.rec(sid)
-    lap.close()
-    return rec, run
-
-
-rec, run = interleaved("rename")
-check("a /rename that lands between read and write is kept",
-      rec.get("name") == "Custom" and rec.get("nameSource") == "user",
-      f"rec {rec}, stderr {run.stderr[-300:]!r}")
-rec, run = interleaved("other")
-check("another field written between read and write is kept when the name is written",
-      rec.get("name") == "Zed" and rec.get("updatedAt") == 99, f"rec {rec}, {run.stderr[-300:]!r}")
-rec, run = interleaved("relabel")
-check("a label Claude Code rewrites after the scan is not overwritten with a name the plan did not cover",
-      rec.get("name") == "relabelled-by-claude", f"rec {rec}, {run.stderr[-300:]!r}")
-rec, run = interleaved("same")
-check("a pick that lands on the session's current label still adopts it",
-      "nameSource" not in rec, f"rec {rec}, {run.stderr[-300:]!r}")
-rec, run = interleaved("swap")
-check("another session's peer file under the same path is left alone",
-      rec.get("name") == "some-derived-label" and rec.get("sessionId") == "another-session",
-      f"rec {rec}, {run.stderr[-300:]!r}")
+# A peer file that changes between adopt_all's read and its write: tested in
+# process, against claude_session, in test_claude_session.py.
 
 
 print()

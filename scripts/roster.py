@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import naming  # noqa: E402
 import registry  # noqa: E402
 
 own = registry.own()
@@ -16,7 +17,7 @@ me = (own or {}).get("sessionId", "")
 
 rows = [{
     "name": d.get("name") or "(unnamed)",
-    "named": d.get("nameSource") is None,
+    "named": naming.labelled_by_us(d),
     "kind": d.get("kind") or "?",
     "status": d.get("status") or "?",
     "cwd": d.get("cwd") or "",

@@ -77,8 +77,10 @@ import session_start_name  # noqa: E402
 check("the hook no longer builds a roster of its own",
       not hasattr(session_start_name, "roster") and session_start_name.naming is naming)
 src = (ROOT / "scripts" / "adopt_all.py").read_text()
-check("adopt_all no longer builds a roster of its own",
-      "def roster" not in src and "def ours" not in src and "naming.Policy.load" in src)
+adapter = (ROOT / "scripts" / "claude_session.py").read_text()
+check("adopt_all no longer builds a roster of its own: claude_session asks the policy",
+      "def roster" not in src and "def ours" not in src and "claude_session.name_session" in src
+      and "naming.Policy.load" in adapter)
 
 print()
 with tempfile.TemporaryDirectory() as tmp:

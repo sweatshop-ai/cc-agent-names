@@ -59,6 +59,22 @@ refuses it.
 that came with it. A session that already holds a name of the plugin's is not
 picked for.
 
+**Reservation** — a name the picker has just handed out, held in
+`reservations.json` for the moment before the session's peer file says so. It
+belongs to the session it was picked for, and to that process's earlier ids
+(`/clear`); for everyone else the name counts as taken. It is released as soon
+as the name is in the peer file, and expires after 30 seconds when nobody
+releases it (the shell wrapper picks before Claude Code has written a file).
+
+**Naming a session** — everything around a pick for a Claude session, done in
+one place (`claude_session.name_session`) for the hook, the status line and
+`adopt_all`: decide whether the record needs a name of ours, pick, write it
+into the peer file if it still needs one, release the reservation, and carry
+the name across `/clear`. It returns the name, the warnings, and whether the
+name is new to the session; it never raises. A pick is one step of it.
+Writing a name a person or tool chose (`agent-name set`) is the other
+operation: it writes unless the session was named with `/rename`.
+
 **Role label** — `[boss]` or `[concierge]`, printed by the status line after the
 name for the owner's eyes. Never stored in the peer record: the name stays bare,
 and `SendMessage` resolves it as such.

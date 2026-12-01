@@ -25,8 +25,6 @@ is when it runs.
 import contextlib
 import dataclasses
 import hashlib
-import json
-import os
 import shutil
 import stat
 import sys
@@ -34,13 +32,10 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import claude_session  # noqa: E402
 import memory  # noqa: E402
 import naming  # noqa: E402
-import pick_name  # noqa: E402
 import registry  # noqa: E402
-
-HERE = Path(__file__).resolve().parent
-NAMED_KINDS = ("interactive", "bg")
 
 # One Settings for the preview and the run: the seed is what makes them agree.
 # CAN_NAME belongs to the shell this runs from, not to the sessions it adopts.
@@ -55,39 +50,18 @@ elif _args not in ([], ["--dry-run"]):
     sys.exit("usage: adopt_all.py [--dry-run | --plan ID]")
 
 
-def pick(cwd, session_id="", rec=None, running=False):
-    """Choose a name for a session, keyed to the directory that session is in.
+def carries_its_name(rec):
+    """Whether the session carries the very name the picker recorded for it,
+    under this id or, after a /clear, for its process.
 
-    Not to ours: adopting a batch of sessions from one terminal must still give
-    each of them the name its own project remembers, or every adopted session
-    would record a preference against whatever directory this command was run
-    from.
-
-    Keyed to its id too, so a session adopted here answers to the same name
-    afterwards rather than being re-picked the next time Claude Code relabels it.
-    """
-    request = pick_name.Request(
-        cwd=cwd or os.getcwd(), session_id=session_id,
-        pid=str((rec or {}).get("pid") or ""), procstart=str((rec or {}).get("procStart") or ""),
-        running=running)    # running: this process already holds a name, keep it
-    try:
-        return pick_name.pick(request, settings).name
-    except Exception:       # Busy, or anything else: no name, the session keeps its own
-        return ""
-
-
-def settled(rec, policy, running):
-    """Whether this session keeps the name it carries.
-
-    The very name the picker recorded for this session, whatever Claude Code
-    calls its source: that is how a resident started with CAN_NAME (James, on
-    no roster) is told from a session that merely carries a stranger's name.
-    Otherwise `naming.needs_name` decides, as for the hook and the status line.
+    That is how a resident started with CAN_NAME (James, on no roster) is told
+    from a session that merely carries a stranger's name: this command runs from
+    another shell and cannot see the session's CAN_NAME. Everything else is
+    `claude_session`'s to decide, as for the hook and the status line.
     """
     name = rec.get("name")
-    if name and memory.remembered(rec.get("sessionId"), cfg) == name:
-        return True
-    return not naming.needs_name(rec, policy, running=running)
+    return bool(name) and name in (memory.remembered(rec.get("sessionId"), cfg),
+                                   memory.remembered_by_process(rec, cfg))
 
 
 def copy_state(src, dst):
@@ -183,50 +157,28 @@ def main():
 def adopt(dry=False, quiet=False):
     """Rename every live session that still has a machine name; returns what was
     renamed as (session id, old name, new name)."""
-    policy = naming.Policy.load(settings)
     done = []
     skipped = 0
     # Live sessions only: a peer file its session left behind has nobody to
     # answer to the name.
     for rec in registry.live(cfg):
-        path = Path(rec["path"])
-        if rec.get("kind") not in NAMED_KINDS:
-            continue
-        # Read before the pick restamps the entry: /clear is the same process.
-        running = memory.ran_as(rec, cfg)
-        if settled(rec, policy, running):
+        path = rec.pop("path")
+        if carries_its_name(rec):
             skipped += 1
             continue
-
         old = rec.get("name") or "?"
-        extra = {"running": True} if running else {}
-        new = pick(rec.get("cwd") or "", rec.get("sessionId") or "", rec, **extra)
-        if not new:
+        # Each session is named from its own directory and id, never this
+        # command's: adopting a batch from one terminal must give each the name
+        # its own project remembers. Only over the label the scan read, so a
+        # rename the plan did not show is never written.
+        named = claude_session.name_session(path, rec, settings, as_read=True)
+        if not named.new:
+            skipped += bool(named.name)
             continue
-
-        try:
-            with path.open(encoding="utf-8") as fh:
-                fresh = json.load(fh)
-            if fresh.get("nameSource") == "user":
-                continue
-            # Not the session or the label we planned for: a relabel, or another
-            # session's peer file under the same path. (The picker has by now
-            # recorded `new` for this session, so ownership is not asked again.)
-            if (fresh.get("name") != rec.get("name")
-                    or fresh.get("sessionId") != rec.get("sessionId")):
-                continue
-            fresh["name"] = new
-            fresh.pop("nameSource", None)
-            tmp = path.with_suffix(".json.agent-names-tmp")
-            with tmp.open("w", encoding="utf-8") as fh:
-                json.dump(fresh, fh)
-            os.replace(tmp, path)      # atomic: never a half-written peer file
-        except (OSError, ValueError):
-            continue
-        cwd = (fresh.get("cwd") or "").replace(str(Path.home()), "~")
+        cwd = (rec.get("cwd") or "").replace(str(Path.home()), "~")
         if not quiet:
-            print(f"  {'would rename ' if dry else ''}{old} -> {new}   ({cwd})")
-        done.append((rec.get("sessionId") or "", old, new))
+            print(f"  {'would rename ' if dry else ''}{old} -> {named.name}   ({cwd})")
+        done.append((rec.get("sessionId") or "", old, named.name))
 
     if not quiet:
         verb = "would rename" if dry else "renamed"
