@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **README no longer claims the hook path works on Windows**: the hook imports `fcntl` (in `memory.py`), which native Windows lacks, so it fails at import there. Requirements now say Linux and macOS, with WSL as Linux.
+
 ## 0.11.1 (2026-12-01)
 
 - **`statusline.py --add` no longer deletes the inner status line from `agent-names/config.json`**: where an older `install.sh` had left `statusline`, `statusline_original` and `fast`, `--add` removed all three, so the bar shrank to the name alone and the user's own command was lost. `--add` now writes only the `statusLine` key of `settings.json`, and `--remove` takes only that key out, so both files come back as they were.
