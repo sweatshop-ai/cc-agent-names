@@ -178,7 +178,9 @@ def resident_clash(name, rec, cfg):
     own for this very launch, and is not a clash.
     """
     live = live_names(cfg, rec.get("sessionId") or "")
-    pending = {n for n, sid in memory.reserved_by_others(rec, cfg).items() if sid}
+    reserved = memory.reserved_by_others(rec.get("sessionId") or "", rec.get("pid"),
+                                         rec.get("procStart"), cfg)
+    pending = {n for n, holder in reserved.items() if holder}
     return clash(name, live, live | pending)
 
 
@@ -288,13 +290,13 @@ def pick(request, settings):
         # window, and the second pass would otherwise find the name it just
         # chose already spoken for. Read before claim moves the process stamp.
         pid, start = request.pid, request.procstart
-        known = pid.isdigit() and start
-        others = m.held_by_others(sid, pid if known else None, start, now)
-        if sid and known and m.claim(sid, int(pid), start):
+        has_process = pid.isdigit() and start
+        reserved = m.held_by_others(sid, pid, start, now)     # {name: holder's id}
+        if sid and has_process and m.claim(sid, int(pid), start):
             m.save_sessions()
 
         live = live_names(cfg, sid)
-        taken = live | set(others)
+        taken = live | set(reserved)
         entry = (sessions.get(sid) or {}) if sid else {}
         snap = Snapshot(
             taken=taken, live=live, entry=entry,
