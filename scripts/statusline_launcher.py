@@ -8,8 +8,8 @@ with that version's `scripts/statusline.py`. Standard library only and nothing
 from the plugin: it has to work when the plugin is gone.
 
     statusline.py            render (what Claude Code runs)
-    statusline.py --wrap     put the name in front of the status line you have
-    statusline.py --remove   give settings.json back its own status line, or none
+    statusline.py --add      add it to settings.json, where there is no statusLine
+    statusline.py --remove   take it out of settings.json again
 """
 import json
 import os
@@ -17,7 +17,6 @@ import re
 import runpy
 import shlex
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -117,71 +116,37 @@ def renderers(command):
         (p.parent / "claude_session.py").exists() or "agent-names" in str(p))]
 
 
-def in_plugin_cache(command):
-    """Whether it runs a renderer by its versioned path, which an update moves."""
-    return any({"plugins", "cache"} <= set(p.parts) for p in renderers(command))
-
-
-def alone(command):
-    """Whether the command is the renderer and nothing around it."""
-    if set(command) & set("|;&<>`\n") or "$(" in command:
-        return False
-    try:
-        parts = shlex.split(command)
-    except ValueError:
-        return False
-    return len(parts) == 1 or (len(parts) == 2 and Path(parts[0]).name.startswith("python"))
-
-
-def wrap(state):
-    settings_path = state.parent / "settings.json"
+def add(state):
     ours = command_for(state)
-    done = []
-
-    def change(current):
-        command = command_of(current)
-        stale = in_plugin_cache(command)
-        if stale and not alone(command):
-            done.append(False)           # moving it would drop the rest of the command
-            return current
-        if command == ours or (renderers(command) and not stale):
-            return current               # wrapping our own would run it inside itself
-        if not stale:
-            config = load(state / "config.json")
+    new = {"type": "command", "command": ours, "padding": 0}
+    settings_path = state.parent / "settings.json"
+    if load(settings_path).get("statusLine") is None:
+        # An inner command remembered from an earlier install is not brought back.
+        config = load(state / "config.json")
+        if config.pop("statusline", None) is not None:
             config.pop("statusline_original", None)
-            config["statusline"] = command
-            config["fast"] = False       # run the command as written
+            config.pop("fast", None)
             write_atomic(state / "config.json", json.dumps(config, indent=2))
-        done.append(True)
-        base = current if isinstance(current, dict) else {"padding": 0}
-        return {**base, "type": "command", "command": ours}
-
-    set_status_line(settings_path, change)
-    if done == [False]:
-        print("Your status line runs agent-names from a versioned path inside a longer "
-              f"command; nothing changed. Replace that path with {ours} by hand.")
+    current = set_status_line(settings_path, lambda line: new if line is None else line)
+    if command_of(current) == ours:
+        print(f"The status line shows the session name. Undo: python3 {ours} --remove")
     else:
-        print(f"The name now leads your status line. Undo: python3 {ours} --remove" if done
-              else "The status line already shows the name.")
+        print("You already have a status line; nothing changed.")
 
 
 def remove(state):
     ours = command_for(state)
-    config = load(state / "config.json")
-    inner = config.get("statusline_original") or config.get("statusline", "")
     done = []
 
     def change(current):
         if command_of(current) != ours:
             return current
         done.append(True)
-        return {**current, "command": inner} if inner else None
+        return None
 
     set_status_line(state.parent / "settings.json", change)
-    if not done:
-        print("The status line is not the one agent-names set; nothing changed.")
-    else:
-        print(f"statusLine restored to: {inner}" if inner else "statusLine removed")
+    print("statusLine removed" if done
+          else "The status line is not the one agent-names set; nothing changed.")
 
 
 def version_key(root):
@@ -228,18 +193,13 @@ def render(state):
     if root:
         # In this process: a second interpreter would be paid on every render.
         runpy.run_path(str(root / "scripts" / RENDERER), run_name="__main__")
-        return
-    # No plugin: the wrapped status line still shows, without a name.
-    inner = load(state / "config.json").get("statusline")
-    if inner:
-        subprocess.run(inner, shell=True, timeout=30)
 
 
 def main():
     state = Path(os.path.abspath(__file__)).parent
     action = sys.argv[1] if len(sys.argv) > 1 else ""
-    if action == "--wrap":
-        wrap(state)
+    if action == "--add":
+        add(state)
     elif action == "--remove":
         remove(state)
     else:

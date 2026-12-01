@@ -161,47 +161,30 @@ As a plugin:
 /plugin install agent-names@sweatshop-ai
 ```
 
-That gives you the naming hook, the skill and the name in your statusline. Your
-shell rc is not touched.
+That gives you the naming hook and the skill. Your statusline and shell rc are
+not touched.
 
-A plugin cannot declare a statusline, so the hook sets it up at the first
-session that starts after the install (a session already open does not count):
+**The name in your statusline** takes one command, because a plugin cannot
+declare one. The first session after a user-scope install tells you:
 
-A statusline is user-wide, so this happens only for a user-scope install, not a
-project or local one.
+```bash
+python3 ~/.claude/agent-names/statusline.py --add
+```
 
-- **You have no `statusLine`:** it adds one to your user `settings.json`,
-  changing no other key, after copying the file to `settings.json.bak-an`. It
-  points at `~/.claude/agent-names/statusline.py`, which renders with whichever
-  version of the plugin is installed, so updates do not break it.
-- **You have one already:** it is left as it is. The session is told once to
-  give you the command that puts the name in front of it:
-
-  ```bash
-  python3 ~/.claude/agent-names/statusline.py --wrap
-  ```
-
-If yours runs agent-names by a path inside the plugin cache, the same command
-moves it to the stable one. Disabling the plugin in your user settings stops the
-name from rendering. If an earlier `install.sh` registered its hook without a
-statusline, none is added.
-
-This happens once. `~/.claude/agent-names/statusline-wired` records it, so a
-statusline you remove stays removed; delete that file to have it set up again.
+It adds `statusLine` to your user `settings.json`, changing no other key, after
+copying the file to `settings.json.bak-an`. The command it writes keeps working
+across plugin updates. Where you already have a statusline it changes nothing;
+see [using it with your own statusline](#using-it-with-your-own-statusline).
 (Under `CLAUDE_CONFIG_DIR`, read that directory for `~/.claude`.)
 
-**Removing it.** Uninstalling a plugin runs nothing, so do this for the
-statusline:
+**Removing it.** Uninstalling a plugin runs nothing, so run this, or
+`./uninstall.sh` from a checkout:
 
 ```bash
 python3 ~/.claude/agent-names/statusline.py --remove
 ```
 
-It restores the statusline you had, or removes the key if you had none.
-`./uninstall.sh` from a checkout does the same (and where only `install.sh` ever
-set the statusline, forgets that, so a later plugin install sets it up). If you uninstall the plugin
-without it, the line shows your own statusline if you wrapped one and is empty
-otherwise.
+If you uninstall or disable the plugin without it, the line is empty.
 
 Or from a checkout, which wraps your statusline in one go:
 
@@ -215,9 +198,8 @@ The installer backs up everything it touches, then registers a `SessionStart`
 hook and points `statusLine` at `scripts/statusline.py`, which shows the name
 followed by whatever statusline you already had.
 
-Pick one or the other. Running both registers the hook twice. They do not fight
-over the statusline: `install.sh` takes over the one the plugin set, and the
-plugin leaves alone whatever `install.sh` decided, `WRAP_STATUSLINE=0` included.
+Pick one or the other. Running both registers the hook twice. `install.sh` takes
+over a statusline the plugin command added.
 
 ```bash
 WRAP_STATUSLINE=0 ./install.sh   # leave the statusline alone

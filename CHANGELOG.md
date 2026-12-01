@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **A plugin install shows the name in the status line with no manual step**: Claude Code takes no `statusLine` from a plugin, so the first SessionStart after the install adds one to `settings.json` (backed up to `settings.json.bak-an`), pointing at `agent-names/statusline.py`, which survives plugin updates. An existing status line is never overwritten: the session is told the `--wrap` command once. `--remove` or `./uninstall.sh` takes it out, and it stays out.
+- **A plugin install can put the name in the status line with one command**: Claude Code takes no `statusLine` from a plugin, so the first session after a user-scope install says to run `agent-names/statusline.py --add`. It adds the line only where there is none (backup `settings.json.bak-an`) and keeps working across plugin updates; `--remove` or `./uninstall.sh` takes it out. The hook itself never writes `settings.json`. The shipped hook command now runs from a path with a space.
 
 ## 0.10.0 (2026-12-01)
 
