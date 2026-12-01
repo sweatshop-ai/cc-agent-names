@@ -36,9 +36,6 @@ command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 1; }
 scoped_config() { [[ -n ${CLAUDE_CONFIG_DIR:-} && $CLAUDE_CONFIG_DIR != "$HOME/.claude" ]]; }
 
 mkdir -p "$STATE"
-# The status line is settled here, WRAP_STATUSLINE=0 included: the hook of a
-# plugin install of this project must not wire it too.
-touch "$STATE/statusline-wired"
 
 # --- naming hook ----------------------------------------------------------
 # This is what actually names sessions. It runs wherever Claude Code runs, and
@@ -162,7 +159,7 @@ if isinstance(current, dict):
     sys.path.insert(0, os.path.dirname(wrapper))
     import statusline_launcher
     ours = (wrapper, shlex.quote(wrapper), statusline_launcher.command_for(state))
-    if cmd and cmd not in ours and not statusline_launcher.in_plugin_cache(cmd):
+    if cmd and cmd not in ours and not statusline_launcher.renderers(cmd):
         cfg["statusline"] = cmd
 
 inner = cfg.get("statusline", "")
@@ -196,6 +193,9 @@ with open(settings_path, "w", encoding="utf-8") as fh:
 print(f"statusLine wrapped (fast renderer: {'on' if cfg['fast'] else 'off'})")
 PY
 fi
+# Settled, WRAP_STATUSLINE=0 included: the hook of a plugin install of this
+# project must not wire it too. Last, so a failed install settles nothing.
+touch "$STATE/statusline-wired"
 
 # --- adopt sessions that are already running --------------------------------
 # Without this, sessions open at install time keep names like `webapp-94`

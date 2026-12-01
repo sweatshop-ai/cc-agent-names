@@ -122,6 +122,17 @@ def in_plugin_cache(command):
     return any({"plugins", "cache"} <= set(p.parts) for p in renderers(command))
 
 
+def alone(command):
+    """Whether the command is the renderer and nothing around it."""
+    if set(command) & set("|;&<>`\n") or "$(" in command:
+        return False
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        return False
+    return len(parts) == 1 or (len(parts) == 2 and Path(parts[0]).name.startswith("python"))
+
+
 def wrap(state):
     settings_path = state.parent / "settings.json"
     ours = command_for(state)
@@ -130,22 +141,28 @@ def wrap(state):
     def change(current):
         command = command_of(current)
         stale = in_plugin_cache(command)
+        if stale and not alone(command):
+            done.append(False)           # moving it would drop the rest of the command
+            return current
         if command == ours or (renderers(command) and not stale):
             return current               # wrapping our own would run it inside itself
         if not stale:
             config = load(state / "config.json")
             config.pop("statusline_original", None)
             config["statusline"] = command
-            # The native renderer only reproduces ccstatusline run on its own.
-            config["fast"] = "ccstatusline" in command and not set(command) & set("|;&<>$`\n")
+            config["fast"] = False       # run the command as written
             write_atomic(state / "config.json", json.dumps(config, indent=2))
         done.append(True)
         base = current if isinstance(current, dict) else {"padding": 0}
         return {**base, "type": "command", "command": ours}
 
     set_status_line(settings_path, change)
-    print(f"The name now leads your status line. Undo: python3 {ours} --remove" if done
-          else "The status line already shows the name.")
+    if done == [False]:
+        print("Your status line runs agent-names from a versioned path inside a longer "
+              f"command; nothing changed. Replace that path with {ours} by hand.")
+    else:
+        print(f"The name now leads your status line. Undo: python3 {ours} --remove" if done
+              else "The status line already shows the name.")
 
 
 def remove(state):
@@ -172,12 +189,12 @@ def version_key(root):
 
 
 def disabled(state, root):
-    """Whether the user settings turn this plugin off."""
+    """Whether the user settings no longer turn this plugin on."""
     try:
         enabled = load(state.parent / "settings.json").get("enabledPlugins") or {}
-        return enabled.get(f"{root.parent.name}@{root.parent.parent.name}") is False
+        return enabled.get(f"{root.parent.name}@{root.parent.parent.name}") is not True
     except (OSError, ValueError, AttributeError):
-        return False
+        return True
 
 
 def installed(state):

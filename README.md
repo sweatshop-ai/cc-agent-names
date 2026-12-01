@@ -167,6 +167,9 @@ shell rc is not touched.
 A plugin cannot declare a statusline, so the hook sets it up at the first
 session that starts after the install (a session already open does not count):
 
+A statusline is user-wide, so this happens only for a user-scope install, not a
+project or local one.
+
 - **You have no `statusLine`:** it adds one to your user `settings.json`,
   changing no other key, after copying the file to `settings.json.bak-an`. It
   points at `~/.claude/agent-names/statusline.py`, which renders with whichever

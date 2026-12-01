@@ -26,13 +26,31 @@ def check(label, condition, detail=""):
         failures.append(label)
 
 
-def plugin(cfg, version="1.0.0"):
+def plugin(cfg, version="1.0.0", user=True):
     """This checkout, installed in the config's plugin cache as `version`."""
     root = Path(cfg) / "plugins" / "cache" / "mkt" / "agent-names" / version
     for part in ("hooks", "scripts", "data"):
         shutil.copytree(ROOT / part, root / part,
                         ignore=shutil.ignore_patterns("__pycache__"))
+    if user and not (Path(cfg) / "settings.json").exists():
+        enable(cfg)
     return root
+
+
+def enable(cfg, on=True):
+    """What a user-scope install records in the user settings."""
+    path = Path(cfg) / "settings.json"
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    data.setdefault("enabledPlugins", {})["agent-names@mkt"] = on
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+ENABLED = {"enabledPlugins": {"agent-names@mkt": True}}
+
+
+def put_settings(cfg, data):
+    """settings.json as a user-scope install leaves it."""
+    (Path(cfg) / "settings.json").write_text(json.dumps({**ENABLED, **data}), encoding="utf-8")
 
 
 def env_for(cfg, **more):
@@ -91,7 +109,7 @@ def case(fn):
 
 
 def fresh_install(cfg):
-    original = '{"theme": "dark", "env": {"A": "é"}}'
+    original = json.dumps({"theme": "dark", "env": {"A": "é"}, **ENABLED}, ensure_ascii=False)
     (cfg / "settings.json").write_text(original, encoding="utf-8")
     root = plugin(cfg)
     hook(cfg, root)
@@ -110,7 +128,7 @@ def fresh_install(cfg):
     hook(cfg, root)
     check("a second run changes nothing", snapshot(cfg) == written)
     del after["statusLine"]
-    (cfg / "settings.json").write_text(json.dumps(after))
+    put_settings(cfg, (after))
     removed = snapshot(cfg)
     hook(cfg, root)
     check("a status line the user removed stays removed", snapshot(cfg) == removed)
@@ -118,14 +136,14 @@ def fresh_install(cfg):
 
 def no_settings_file(cfg):
     hook(cfg, plugin(cfg))
-    check("a config with no settings.json gets one with only statusLine",
-          (cfg / "settings.json").exists() and list(settings(cfg)) == ["statusLine"])
+    check("a bare user install gets one adds only statusLine",
+          (cfg / "settings.json").exists() and list(settings(cfg)) == ["enabledPlugins", "statusLine"])
 
 
 def existing_status_line(cfg):
     original = {"statusLine": {"type": "command", "command": "echo mine", "padding": 2},
-                "theme": "dark"}
-    (cfg / "settings.json").write_text(json.dumps(original))
+                "theme": "dark", **ENABLED}
+    put_settings(cfg, (original))
     before = snapshot(cfg)
     root = plugin(cfg)
     told = hook(cfg, root)
@@ -174,7 +192,7 @@ def not_a_plugin(cfg):
     root = plugin(cfg)
     hook(cfg, root, plugin_env=False)
     hook(cfg, root, event="UserPromptSubmit")
-    check("only a plugin's SessionStart wires", not (cfg / "settings.json").exists())
+    check("only a plugin's SessionStart wires", "statusLine" not in settings(cfg))
 
 
 def unreadable_settings(cfg):
@@ -183,14 +201,14 @@ def unreadable_settings(cfg):
     hook(cfg, root)
     check("settings.json that does not parse is left alone",
           (cfg / "settings.json").read_text() == "{ not json")
-    (cfg / "settings.json").write_text("{}")
+    put_settings(cfg, {})
     hook(cfg, root)
     check("and is wired once it parses", "statusLine" in settings(cfg))
 
 
 def linked_settings(cfg):
     target = cfg.parent / "dotfiles.json"
-    target.write_text("{}")
+    target.write_text(json.dumps(ENABLED))
     (cfg / "settings.json").symlink_to(target)
     hook(cfg, plugin(cfg))
     check("a symlinked settings.json stays a symlink",
@@ -243,8 +261,7 @@ def uninstall_sh(cfg):
 
 
 def uninstall_sh_wrapped(cfg):
-    (cfg / "settings.json").write_text(json.dumps(
-        {"statusLine": {"type": "command", "command": "echo mine", "padding": 1}}))
+    put_settings(cfg, ({"statusLine": {"type": "command", "command": "echo mine", "padding": 1}}))
     hook(cfg, plugin(cfg))
     subprocess.run([sys.executable, str(cfg / "agent-names" / "statusline.py"), "--wrap"],
                    env=env_for(cfg), check=True, capture_output=True)
@@ -271,8 +288,7 @@ def wrap_over_install_sh(cfg):
 def hand_set_cache_path(cfg):
     root = plugin(cfg)
     command = f"'{root}/scripts/statusline.py'"
-    (cfg / "settings.json").write_text(json.dumps(
-        {"statusLine": {"type": "command", "command": command}}))
+    put_settings(cfg, ({"statusLine": {"type": "command", "command": command}}))
     before = snapshot(cfg)
     told = hook(cfg, root)
     check("a hand-set versioned path is left, and the user told it will break",
@@ -281,8 +297,7 @@ def hand_set_cache_path(cfg):
     check("--wrap replaces it with the stable one, wrapping nothing",
           str(cfg / "plugins") not in settings(cfg)["statusLine"]["command"]
           and bar(cfg) == "Yuki", bar(cfg))
-    (cfg / "settings.json").write_text(json.dumps(
-        {"statusLine": {"type": "command", "command": command}}))
+    put_settings(cfg, ({"statusLine": {"type": "command", "command": command}}))
     script(cfg, "install.sh", NO_HOOK="1")
     check("install.sh does not wrap it either", not our_config(cfg).get("statusline"),
           str(our_config(cfg)))
@@ -292,20 +307,19 @@ def disabled_plugin(cfg):
     hook(cfg, plugin(cfg))
     data = settings(cfg)
     data["enabledPlugins"] = {"agent-names@mkt": False}
-    (cfg / "settings.json").write_text(json.dumps(data))
+    put_settings(cfg, (data))
     check("a disabled plugin does not render", bar(cfg) == "", bar(cfg))
 
 
 def wrapped_pipeline(cfg):
-    (cfg / "settings.json").write_text(json.dumps(
-        {"statusLine": {"type": "command", "command": "echo ccstatusline | tr a-z A-Z"}}))
+    put_settings(cfg, ({"statusLine": {"type": "command", "command": "echo ccstatusline | tr a-z A-Z"}}))
     hook(cfg, plugin(cfg))
     launch(cfg, "--wrap")
     check("a pipeline is run as written, not rendered natively", not our_config(cfg)["fast"])
 
 
 def checkout_install_without_statusline(cfg):
-    (cfg / "settings.json").write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [
+    put_settings(cfg, ({"hooks": {"SessionStart": [{"hooks": [
         {"type": "command", "command": "/x/cc-agent-names/hooks/session_start_name.py"}]}]}}))
     before = snapshot(cfg)
     hook(cfg, plugin(cfg))
@@ -314,7 +328,7 @@ def checkout_install_without_statusline(cfg):
 
 def killed_before_writing(cfg):
     root = plugin(cfg)
-    (cfg / "settings.json").write_text("{}")
+    put_settings(cfg, {})
     code = ("import os, sys\n"
             f"sys.path.insert(0, {str(root / 'scripts')!r})\n"
             "import statusline_setup as s\n"
@@ -325,12 +339,12 @@ def killed_before_writing(cfg):
                        capture_output=True, text=True, timeout=60)
     s_marker = cfg / "agent-names" / "statusline-wired"
     check("a hook killed before the write settles nothing",
-          r.returncode in (0, 1, 9) and not s_marker.exists(), r.stderr)
+          r.returncode == 9 and not s_marker.exists(), r.stderr)
 
 
 def set_meanwhile(cfg):
     root = plugin(cfg)
-    (cfg / "settings.json").write_text("{}")
+    put_settings(cfg, {})
     mine = {"type": "command", "command": "echo mine"}
     code = ("import json, sys\n"
             f"sys.path.insert(0, {str(root / 'scripts')!r})\n"
@@ -362,12 +376,76 @@ def shipped_command(cfg):
           r.returncode == 0 and (cfg / "settings.json").exists(), r.stderr)
 
 
+def project_scope(cfg):
+    root = plugin(cfg, user=False)
+    (cfg / "settings.json").write_text("{}")
+    hook(cfg, root)
+    check("a project or local install leaves the user settings alone", settings(cfg) == {})
+    enable(cfg)
+    hook(cfg, root)
+    check("and a later user install is wired", "statusLine" in settings(cfg))
+
+
+def wrap_over_other_spellings(cfg):
+    hook(cfg, plugin(cfg))
+    data = settings(cfg)
+    data["statusLine"]["command"] = f"python3 '{cfg}/agent-names/statusline.py'"
+    put_settings(cfg, (data))
+    script(cfg, "install.sh", NO_HOOK="1")
+    check("install.sh does not wrap the launcher run through python3",
+          not our_config(cfg).get("statusline"), str(our_config(cfg)))
+
+
+def cached_pipeline(cfg):
+    root = plugin(cfg)
+    command = f"'{root}/scripts/statusline.py' | tr a-z A-Z"
+    put_settings(cfg, ({"statusLine": {"type": "command", "command": command}}))
+    enable(cfg)
+    hook(cfg, root)
+    before = snapshot(cfg)
+    launch(cfg, "--wrap")
+    check("--wrap leaves a pipeline around the cached renderer as it is", snapshot(cfg) == before)
+
+
+def wrapped_script(cfg):
+    put_settings(cfg, ({"statusLine": {"type": "command", "command": "bash ~/my-ccstatusline-wrapper"}}))
+    enable(cfg)
+    hook(cfg, plugin(cfg))
+    launch(cfg, "--wrap")
+    check("a script that mentions ccstatusline is run, not rendered natively",
+          not our_config(cfg)["fast"])
+
+
+def failed_install_sh(cfg):
+    (cfg / "settings.json").write_text("{ not json")
+    r = subprocess.run(["bash", str(ROOT / "install.sh")], env=env_for(cfg, NO_HOOK="1"),
+                       capture_output=True, timeout=120)
+    check("an install.sh that failed settles nothing",
+          r.returncode != 0 and not (cfg / "agent-names" / "statusline-wired").exists())
+
+
+def someone_elses_hook(cfg):
+    put_settings(cfg, ({"hooks": {"SessionStart": [{"hooks": [
+        {"type": "command", "command": "/x/other/hooks/session_start_name.py"}]}]}}))
+    hook(cfg, plugin(cfg))
+    check("an unrelated hook of the same file name changes nothing", "statusLine" in settings(cfg))
+
+
+def mode_restored(cfg):
+    root = plugin(cfg)
+    hook(cfg, root)
+    (cfg / "agent-names" / "statusline.py").chmod(0o644)
+    hook(cfg, root)
+    check("a launcher that lost its executable bit gets it back", bar(cfg) == "Yuki", bar(cfg))
+
+
 for fn in (fresh_install, no_settings_file, existing_status_line, plugin_update, not_a_plugin,
            unreadable_settings, linked_settings, install_sh_after_the_hook, hook_after_install_sh,
            install_sh_without_statusline, uninstall_sh, uninstall_sh_wrapped, wrap_over_install_sh,
            hand_set_cache_path, disabled_plugin, wrapped_pipeline,
            checkout_install_without_statusline, killed_before_writing, set_meanwhile,
-           shipped_command):
+           shipped_command, project_scope, wrap_over_other_spellings, cached_pipeline,
+           wrapped_script, failed_install_sh, someone_elses_hook, mode_restored):
     case(fn)
 
 print()

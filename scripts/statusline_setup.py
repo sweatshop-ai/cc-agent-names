@@ -32,13 +32,16 @@ def plugin_root():
 def put(path, text, mode=None):
     if launcher.read_bytes(path) != text.encode("utf-8"):
         launcher.write_atomic(path, text, mode)
+    elif mode is not None and path.stat().st_mode & 0o7777 != mode:
+        path.chmod(mode)
 
 
 def on_session_start(cfg):
     """Wire the status line if that was never settled. Returns what the session
     should tell the user, or ""."""
     root = plugin_root()
-    if not root:
+    # statusLine is user-wide: a project or local install does not write it.
+    if not root or launcher.disabled(Path(os.path.abspath(cfg)) / "agent-names", root):
         return ""
     # Absolute: Claude Code runs the command from whatever directory it is in.
     state = Path(os.path.abspath(cfg)) / "agent-names"
@@ -58,6 +61,19 @@ def on_session_start(cfg):
         return note
 
 
+def checkout_hooked(settings):
+    """Whether install.sh registered this project's naming hook."""
+    for group in (settings.get("hooks") or {}).get("SessionStart", []):
+        for hook in group.get("hooks", []):
+            for word in str(hook.get("command", "")).split():
+                path = Path(word.strip("'\""))
+                if path.name == "session_start_name.py" and (
+                        "agent-names" in str(path)
+                        or (path.parent.parent / "scripts" / "claude_session.py").exists()):
+                    return True
+    return False
+
+
 def wire(state):
     settings_path = state.parent / "settings.json"
     settings = launcher.load(settings_path)
@@ -65,7 +81,7 @@ def wire(state):
     ours = launcher.command_for(state)
     if current is None:
         # install.sh run before the marker existed, WRAP_STATUSLINE=0: its choice stands.
-        if "session_start_name.py" in json.dumps(settings.get("hooks", {})):
+        if checkout_hooked(settings):
             return ""
         # An inner command remembered from an earlier install is not brought back.
         config = launcher.load(state / "config.json")
