@@ -120,6 +120,17 @@ others = memory.held_by_others({"Bad": {"at": "x", "sid": "s-x"}, "Other": {"at"
                                sessions, "s-new", 42, "7", now)
 check("   a reservation with an unreadable time is gone, and the rest still answered",
       others == {"Other": "s-x"}, repr(others))
+# the picker asks before C has an entry: B carries the process stamp and the link to A
+early = {"A": {"name": "James"}, "B": {"name": "James", "from": "A", "pid": 42, "procStart": "7"}}
+others = memory.held_by_others({"James": {"at": now, "sid": "A"}}, early, "C", 42, "7", now)
+check("   also before the newest id has an entry of its own", others == {}, repr(others))
+odd = {"C": {"name": "James", "from": ["A"], "pid": 42, "procStart": "7"}}
+others = memory.held_by_others({"Other": {"at": now, "sid": "s-x"}}, odd, "C", "²", "7", now)
+check("   an unreadable link or pid ends the walk, and the rest is still answered",
+      others == {"Other": "s-x"}, repr(others))
+others = memory.held_by_others({"Huge": {"at": 10 ** 309, "sid": "s-x"}, "Other": {"at": now, "sid": "s-x"}},
+                               sessions, "s-new", 42, "7", now)
+check("   a reservation with an impossible time is gone", others == {"Other": "s-x"}, repr(others))
 check("   a session with no id has no reservation of its own",
       set(memory.held_by_others(held, sessions, "", now=now)) == set(held) - {"Expired"})
 

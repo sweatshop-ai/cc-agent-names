@@ -82,7 +82,8 @@ def reservation(entry):
     """
     if isinstance(entry, dict):
         at, sid = entry.get("at"), entry.get("sid")
-        at = at if isinstance(at, (int, float)) and not isinstance(at, bool) else 0
+        at = at if isinstance(at, (int, float)) and not isinstance(at, bool) \
+            and 0 <= at < 1e12 else 0
         return at, sid if isinstance(sid, str) else ""
     if isinstance(entry, (int, float)):
         return entry, ""
@@ -95,19 +96,26 @@ def _own_ids(sessions, session_id, pid, procstart):
     and from then on is that process's."""
     if not session_id:
         return set()
-    proc = (int(pid), str(procstart)) if str(pid or "").isdigit() and procstart else None
+    pid = str(pid or "")
+    proc = (int(pid), str(procstart)) if pid.isascii() and pid.isdigit() and procstart else None
     mine = {session_id}
     if proc:
         mine |= {s for s, e in sessions.items() if isinstance(e, dict)
                  and (e.get("pid"), str(e.get("procStart"))) == proc}
-    current = sessions.get(session_id)
-    while isinstance(current, dict) and current.get("from") and current["from"] not in mine:
-        earlier = sessions.get(current["from"])
+    # Walk back from each of them: the newest id may have no entry yet when the
+    # picker asks, and the process stamp is then on the one before it.
+    todo = list(mine)
+    while todo:
+        entry = sessions.get(todo.pop())
+        earlier_id = entry.get("from") if isinstance(entry, dict) else None
+        if not isinstance(earlier_id, str) or not earlier_id or earlier_id in mine:
+            continue
+        earlier = sessions.get(earlier_id)
         if isinstance(earlier, dict) and "pid" in earlier \
                 and (earlier.get("pid"), str(earlier.get("procStart"))) != proc:
-            break
-        mine.add(current["from"])
-        current = earlier
+            continue
+        mine.add(earlier_id)
+        todo.append(earlier_id)
     return mine
 
 
