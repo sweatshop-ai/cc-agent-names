@@ -285,7 +285,7 @@ def forget(session_id, cfg=None):
     change_sessions(cfg, drop)
 
 
-def release(name, cfg=None):
+def release(name, cfg=None, session_id=None):
     """Drop a reservation, because the name is now in the peer file.
 
     A caller that writes the peer file itself -- `claude_session` for the hook,
@@ -294,10 +294,16 @@ def release(name, cfg=None):
     purpose, and a session that exits seconds later never keeps its project
     locked out of its own name. The shell wrapper cannot do this: it
     chooses before Claude exists, so it has to fall back on RESERVE_TTL.
+
+    With `session_id`, only a reservation held for that session is dropped:
+    another session may have reserved the same name since.
     """
     try:
         with locked(cfg, RELEASE_TIMEOUT) as m:
             if name not in m.held:
+                return
+            held = m.held[name]
+            if session_id and isinstance(held, dict) and held.get("sid") != session_id:
                 return
             m.held.pop(name, None)
             m.save_held()

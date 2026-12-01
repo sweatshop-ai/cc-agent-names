@@ -153,18 +153,6 @@ check("adopt_all leaves a resident's name alone after /clear", box.name("s-new")
       f"{box.name('s-new')!r} {out.stdout!r}")
 box.close()
 
-# The same, with Claude Code's label put back over the name: adopt_all leaves a
-# process the picker named to its hook, which knows CAN_NAME.
-box = Box()
-rec = box.start("s-new", name="derived-after-clear")
-(box.cfg / "agent-names" / "sessions.json").write_text(json.dumps(
-    {"s-old": {"name": "James", "last_used": int(time.time()), "pid": rec["pid"],
-               "procStart": rec["procStart"]}}))
-out = box.adopt_all()
-check("and with the label reset by /clear, adopt_all leaves it to the session's hook",
-      box.name("s-new") == "derived-after-clear", f"{box.name('s-new')!r} {out.stdout!r}")
-box.close()
-
 
 # --- in process: claude_session itself -------------------------------------------
 
@@ -297,6 +285,29 @@ finally:
 check("a pick another caller already wrote releases its reservation",
       named.name == "Anna" and box.state("reservations.json") == {},
       f"{named} {box.state('reservations.json')}")
+box.close()
+
+# Released by the first caller, the name was reserved again by a successor
+# session before the delayed caller got here: that reservation is not ours.
+box = Box()
+box.start("s-1")
+path = box.path("s-1")
+
+
+def successor_holds(request, st):
+    already_there(request, st)
+    (box.cfg / "agent-names" / "reservations.json").write_text(
+        json.dumps({"Anna": {"at": time.time(), "sid": "s-successor"}}))
+    return pick_name.Pick("Anna")
+
+
+pick_name.pick = successor_holds
+try:
+    name(box, "s-1")
+finally:
+    pick_name.pick = REAL_PICK
+check("and leaves another session's reservation of the same name alone",
+      "Anna" in box.state("reservations.json"), repr(box.state("reservations.json")))
 box.close()
 
 

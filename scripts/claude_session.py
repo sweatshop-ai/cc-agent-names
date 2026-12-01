@@ -118,7 +118,7 @@ def _name(path, rec, settings, as_read):
         # A /rename or another caller won the race: that is the name in effect.
         kept = seen.get("name") or ""
         if kept == chosen.name:
-            memory.release(chosen.name, cfg)   # our pick is in the file already
+            memory.release(chosen.name, cfg, sid)   # our pick is in the file already
         # Otherwise the reservation stays until it expires: another caller may
         # be writing the same pick for this session right now.
         return Named(kept, assigned=bool(kept) and kept == assigned,
@@ -126,7 +126,7 @@ def _name(path, rec, settings, as_read):
     # The peer file now says the name is taken: the reservation that covered the
     # gap has nothing left to cover. Dropping it keeps a short-lived session from
     # locking its project out of its own name.
-    memory.release(chosen.name, cfg)
+    memory.release(chosen.name, cfg, sid)
     _carry(sid, rec, settings)       # the pick just rewrote the entry
     return Named(chosen.name, chosen.warnings, new=True, assigned=chosen.name == assigned,
                  quiet=policy.is_blocked(chosen.name))

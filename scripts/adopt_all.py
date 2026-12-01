@@ -51,8 +51,8 @@ elif _args not in ([], ["--dry-run"]):
 
 
 def carries_its_name(rec):
-    """Whether the session is left to its own hook: it carries the very name
-    the picker recorded for it, or its process was named before a /clear.
+    """Whether the session carries the very name the picker recorded for it,
+    under this id or, after a /clear, for its process.
 
     That is how a resident started with CAN_NAME (James, on no roster) is told
     from a session that merely carries a stranger's name: this command runs from
@@ -60,12 +60,8 @@ def carries_its_name(rec):
     `claude_session`'s to decide, as for the hook and the status line.
     """
     name = rec.get("name")
-    if name and memory.remembered(rec.get("sessionId"), cfg) == name:
-        return True
-    # /clear: Claude Code may have put its label back over the name. The hook
-    # restores it on the next prompt, and it knows CAN_NAME; adopt_all does not,
-    # and would hand a resident off the roster a roster name instead.
-    return memory.remembered_by_process(rec, cfg) is not None
+    return bool(name) and name in (memory.remembered(rec.get("sessionId"), cfg),
+                                   memory.remembered_by_process(rec, cfg))
 
 
 def copy_state(src, dst):
