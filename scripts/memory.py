@@ -2,7 +2,8 @@
 which names are reserved for the moment before Claude writes its peer file.
 
 Three files under `$CLAUDE_CONFIG_DIR/agent-names/`, one lock. Nothing else
-reads or writes them: the picker, the hook, the status line, `adopt_all` and the
+reads or writes them, and "which names do other sessions hold" is answered here
+(`held_by_others`): the picker, the hook, the status line, `adopt_all` and the
 `agent-name` command all come through here.
 
     sessions.json      session id -> {name, last_used, assigned?, told?, pid?, procStart?, from?}
@@ -16,7 +17,8 @@ A change that must be atomic runs under the lock:
         m.save_sessions()
 
 The functions below the class are single reads and writes that take the lock
-themselves when they write.
+themselves when they write. `reserved_by_others` reads without it: it feeds a
+warning, never a choice.
 """
 import contextlib
 import fcntl
@@ -79,10 +81,62 @@ def reservation(entry):
     still honoured -- it just belongs to nobody, so it holds against everyone.
     """
     if isinstance(entry, dict):
-        return entry.get("at") or 0, entry.get("sid") or ""
+        at, sid = entry.get("at"), entry.get("sid")
+        at = at if isinstance(at, (int, float)) and not isinstance(at, bool) \
+            and 0 <= at < 1e12 else 0
+        return at, sid if isinstance(sid, str) else ""
     if isinstance(entry, (int, float)):
         return entry, ""
     return 0, ""
+
+
+def _own_ids(sessions, session_id, pid, procstart):
+    """This session's id, every id of its process, and the ids a run of /clears
+    came from. An earlier id stamped with another process was resumed there,
+    and from then on is that process's."""
+    if not session_id:
+        return set()
+    pid = str(pid or "")
+    proc = (int(pid), str(procstart)) if pid.isascii() and pid.isdigit() and procstart else None
+    mine = {session_id}
+    if proc:
+        mine |= {s for s, e in sessions.items() if isinstance(e, dict)
+                 and (e.get("pid"), str(e.get("procStart"))) == proc}
+    # Walk back from each of them: the newest id may have no entry yet when the
+    # picker asks, and the process stamp is then on the one before it.
+    todo = list(mine)
+    while todo:
+        entry = sessions.get(todo.pop())
+        earlier_id = entry.get("from") if isinstance(entry, dict) else None
+        if not isinstance(earlier_id, str) or not earlier_id or earlier_id in mine:
+            continue
+        earlier = sessions.get(earlier_id)
+        if isinstance(earlier, dict) and "pid" in earlier \
+                and (earlier.get("pid"), str(earlier.get("procStart"))) != proc:
+            continue
+        mine.add(earlier_id)
+        todo.append(earlier_id)
+    return mine
+
+
+def held_by_others(held, sessions, session_id, pid=None, procstart=None, now=None):
+    """The names other sessions have reserved and not yet written, with who holds each.
+
+    {name: holder's session id}. A reservation past RESERVE_TTL is gone. This
+    session's own do not count, and neither do those of the same process under
+    an earlier id, through any run of /clears (`_own_ids`): /clear gives a new
+    id, not a new conversation. A reservation
+    with no session id (the shell wrapper's, or an old one) is nobody's, so it
+    holds against everyone; its holder is "".
+    """
+    now = time.time() if now is None else now
+    mine = _own_ids(sessions, session_id, pid, procstart)
+    others = {}
+    for name, e in held.items():
+        at, sid = reservation(e)
+        if now - at < RESERVE_TTL and not (sid and sid in mine):
+            others[name] = sid
+    return others
 
 
 class Memory:
@@ -115,6 +169,9 @@ class Memory:
 
     def claim(self, session_id, pid, start):
         return claim(self.sessions, session_id, pid, start, self.cfg)
+
+    def held_by_others(self, session_id, pid=None, procstart=None, now=None):
+        return held_by_others(self.held, self.sessions, session_id, pid, procstart, now)
 
 
 @contextlib.contextmanager
@@ -275,6 +332,13 @@ def claim(sessions, session_id, pid, start, cfg=None):
             del e["pid"], e["procStart"]
             changed = True
     return changed
+
+
+def reserved_by_others(session_id, pid=None, procstart=None, cfg=None):
+    """`held_by_others` read without the lock, for a warning rather than a choice."""
+    state = state_dir(cfg)
+    return held_by_others(load_map(state / "reservations.json"),
+                          load_map(state / "sessions.json"), session_id, pid, procstart)
 
 
 def forget(session_id, cfg=None):

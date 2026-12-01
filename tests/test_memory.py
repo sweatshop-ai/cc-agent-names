@@ -84,6 +84,56 @@ with tempfile.TemporaryDirectory() as tmp:
         pass
     check("and a free lock is taken at once", True)
 
+# -- names held by other sessions --
+now = 1_000_000.0
+held = {"Own": {"at": now, "sid": "s-new"}, "PreClear": {"at": now, "sid": "s-old"},
+        "Other": {"at": now, "sid": "s-x"}, "Wrapper": {"at": now, "sid": ""},
+        "Old": now, "Expired": {"at": now - memory.RESERVE_TTL - 1, "sid": "s-x"}}
+sessions = {"s-new": {"name": "Own", "pid": 42, "procStart": "7"},
+            "s-old": {"name": "PreClear", "pid": 42, "procStart": "7"}}
+others = memory.held_by_others(held, sessions, "s-new", 42, "7", now)
+check("held by others: another session's reservation, and one that belongs to nobody",
+      others == {"Other": "s-x", "Wrapper": "", "Old": ""}, repr(others))
+check("   not this session's, nor its process's under the id it had before /clear",
+      "Own" not in others and "PreClear" not in others)
+others = memory.held_by_others(held, {"s-new": {"name": "Own", "from": "s-old"}}, "s-new", now=now)
+check("   the id a /clear came from counts as this session's without the process",
+      "PreClear" not in others, repr(others))
+others = memory.held_by_others(held, sessions, "s-new", 43, "7", now)
+check("   another process with the same entries' ids is not this session",
+      "PreClear" in others, repr(others))
+others = memory.held_by_others(held, sessions, "s-new", "not-a-pid", "7", now)
+check("   a record with an unreadable pid still gets an answer, by its id alone",
+      "Own" not in others and "PreClear" in others, repr(others))
+# two /clears inside the window: A -> B -> C, only C keeps the process stamp
+chain = {"A": {"name": "James"}, "B": {"name": "James", "from": "A"},
+         "C": {"name": "James", "from": "B", "pid": 42, "procStart": "7"}}
+others = memory.held_by_others({"James": {"at": now, "sid": "A"}}, chain, "C", 42, "7", now)
+check("   every id this process had before a run of /clears is its own", others == {}, repr(others))
+# A was resumed in another process after A -> B: A's reservations are that process's
+resumed = {"A": {"name": "Zed", "pid": 84, "procStart": "9"},
+           "B": {"name": "James", "from": "A", "pid": 42, "procStart": "7"}}
+others = memory.held_by_others({"James": {"at": now, "sid": "A"}}, resumed, "B", 42, "7", now)
+check("   but not an earlier id that was resumed in another process since",
+      others == {"James": "A"}, repr(others))
+others = memory.held_by_others({"Bad": {"at": "x", "sid": "s-x"}, "Other": {"at": now, "sid": "s-x"}},
+                               sessions, "s-new", 42, "7", now)
+check("   a reservation with an unreadable time is gone, and the rest still answered",
+      others == {"Other": "s-x"}, repr(others))
+# the picker asks before C has an entry: B carries the process stamp and the link to A
+early = {"A": {"name": "James"}, "B": {"name": "James", "from": "A", "pid": 42, "procStart": "7"}}
+others = memory.held_by_others({"James": {"at": now, "sid": "A"}}, early, "C", 42, "7", now)
+check("   also before the newest id has an entry of its own", others == {}, repr(others))
+odd = {"C": {"name": "James", "from": ["A"], "pid": 42, "procStart": "7"}}
+others = memory.held_by_others({"Other": {"at": now, "sid": "s-x"}}, odd, "C", "²", "7", now)
+check("   an unreadable link or pid ends the walk, and the rest is still answered",
+      others == {"Other": "s-x"}, repr(others))
+others = memory.held_by_others({"Huge": {"at": 10 ** 309, "sid": "s-x"}, "Other": {"at": now, "sid": "s-x"}},
+                               sessions, "s-new", 42, "7", now)
+check("   a reservation with an impossible time is gone", others == {"Other": "s-x"}, repr(others))
+check("   a session with no id has no reservation of its own",
+      set(memory.held_by_others(held, sessions, "", now=now)) == set(held) - {"Expired"})
+
 print()
 if failures:
     print(f"{len(failures)} failing: " + ", ".join(failures))
