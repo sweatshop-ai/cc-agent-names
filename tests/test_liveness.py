@@ -101,8 +101,10 @@ try:
     # The real `ps` of this system, with and without a controlling terminal.
     child, master = pty.fork()
     if child == 0:
+        os.write(1, b"r")           # the terminal is attached once this arrives
         os.execvp("sleep", ["sleep", "300"])
     try:
+        os.read(master, 1)
         info = registry.process(child)
         check("a process on a terminal has one", info and info["tty"] != 0, repr(info))
     finally:
@@ -136,6 +138,26 @@ try:
     registry.PS = str(Path(tmp.name) / "no-ps-here")
     check("with no ps to ask, nothing is claimed live", registry.process(os.getpid()) is None)
     registry.PS = real_ps
+
+    # Native Windows: liveness cannot be asked there. `os.kill(pid, 0)` is not a
+    # probe on Windows (it can terminate the process), and the session id still answers.
+    sys.path.insert(0, str(ROOT / "hooks"))
+    import session_start_name  # noqa: E402
+    session_start_name.WAIT_TOTAL = 0
+    kills = []
+    real_kill, os.kill = os.kill, lambda *a: kills.append(a)
+    registry.WINDOWS = True
+    try:
+        check("on Windows no pid is signalled",
+              registry.process(second.pid) is None and not kills, repr(kills))
+        mine = registry.own_sessions(cfg=cfg, env={"CLAUDE_CODE_SESSION_ID": "s-2"})
+        check("on Windows the session id alone still finds the session",
+              [r["sessionId"] for r in mine] == ["s-2"] and not kills, repr(mine))
+        path, found = session_start_name.peer_file("s-2", cfg)
+        check("on Windows the hook still takes its session's record", path == second_path, repr(path))
+    finally:
+        registry.WINDOWS = False
+        os.kill = real_kill
 finally:
     for child in children:
         child.kill()

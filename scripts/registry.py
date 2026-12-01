@@ -24,7 +24,8 @@ A stopped process (Ctrl-Z) is live: its terminal is still there.
 `process(pid)` is where all of that is read. Where there is a /proc it reads
 `/proc/<pid>/stat`, and the start time is field 22. Where there is none (macOS)
 it asks `ps`, and the start time is the text of `LC_ALL=C TZ=UTC ps -o lstart=`.
-Both are what Claude Code itself writes into `procStart` on that system.
+Both are what Claude Code itself writes into `procStart` on that system. On
+native Windows nothing is asked (`can_tell` is False).
 
 Records are returned as Claude Code wrote them, plus `path`. This module only
 reads; it never writes or deletes a peer file.
@@ -60,11 +61,19 @@ def config_dir(cfg=None):
 
 
 PS = "/bin/ps"
+WINDOWS = os.name == "nt"
 
 
 def has_proc(proc="/proc"):
-    """Whether processes are described under `proc` (not on macOS)."""
-    return Path(proc).is_dir()
+    """Whether processes are described under `proc`: not on macOS, and not by a
+    mount point with nothing mounted on it."""
+    return Path(proc, "self", "stat").exists()
+
+
+def can_tell(proc="/proc"):
+    """Whether liveness can be asked here at all: not on native Windows, where a
+    caller that holds a session id has to take the record on that alone."""
+    return has_proc(proc) or not WINDOWS
 
 
 def process(pid, proc="/proc"):
@@ -94,7 +103,8 @@ def _from_proc(pid, proc):
 
 
 def _from_ps(pid):
-    if pid < 1:
+    # Never signal on Windows: there `os.kill` does not probe, it can terminate.
+    if WINDOWS or pid < 1:
         return None
     try:
         os.kill(pid, 0)              # a dead pid is not worth starting `ps` for
@@ -303,7 +313,8 @@ def own_sessions(pid=None, cfg=None, proc="/proc", env=None):
     the same instant, and then reads the child again: a parent that is not
     still the child's parent was replaced while we looked, and the walk ends
     rather than answer for a stranger. When the walk finds nothing, Claude
-    Code's own `CLAUDE_CODE_SESSION_ID` is asked, and only a live record answers.
+    Code's own `CLAUDE_CODE_SESSION_ID` is asked, and only a live record answers
+    (any record, where liveness cannot be asked: see `can_tell`).
     """
     pid = os.getpid() if pid is None else int(pid)
     child = info = process(pid, proc)
@@ -323,7 +334,9 @@ def own_sessions(pid=None, cfg=None, proc="/proc", env=None):
         child = info
     sid = (os.environ if env is None else env).get("CLAUDE_CODE_SESSION_ID")
     rec = by_sid(sid, cfg, proc) if sid else None
-    return [rec] if rec is not None and is_live(rec, proc) else []
+    if rec is None:
+        return []
+    return [rec] if not can_tell(proc) or is_live(rec, proc) else []
 
 
 def own(pid=None, cfg=None, proc="/proc", env=None):

@@ -182,6 +182,8 @@ w.close()
 # The /proc reader itself, so here (and only here) a stat line is written.
 with tempfile.TemporaryDirectory() as tmp:
     proc = Path(tmp)
+    (proc / "self").mkdir()
+    (proc / "self" / "stat").write_text("")
     for pid, line in ((100, "100 (claude (x) y) T 50 0 0 34820 " + "0 " * 14 + "5000 0"),
                       (300, "300 (short) S 1 0")):
         (proc / str(pid)).mkdir()

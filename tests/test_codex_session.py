@@ -119,6 +119,17 @@ class CodexSession(unittest.TestCase):
         self.assertIn("Linux only", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
+    def test_an_empty_proc_directory_sweeps_nothing(self):
+        self.hook("SessionStart")
+        empty = self.tmp / "empty-proc"
+        empty.mkdir()
+        r = self._run_py("import io\nc.PROC = %r\n"
+                         "sys.exit(c.main(['1'], io.StringIO(json.dumps({'hook_event_name': 'SessionStart',"
+                         " 'session_id': 'x', 'cwd': '/'}))))" % str(empty))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Linux only", r.stderr)
+        self.assertTrue(self.record().exists())
+
     def test_end_releases_the_name(self):
         self.hook("SessionStart")
         self.assertTrue(self.record().exists())

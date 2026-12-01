@@ -48,7 +48,7 @@ def peer_file(session_id, cfg):
     deadline = time.time() + WAIT_TOTAL
     while True:
         rec = registry.by_sid(session_id, cfg)
-        if rec and registry.is_live(rec):
+        if rec and (registry.is_live(rec) or not registry.can_tell()):
             return Path(rec.pop("path")), rec
         if time.time() >= deadline:
             return None, None
