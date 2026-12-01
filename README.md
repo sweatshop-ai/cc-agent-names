@@ -161,11 +161,33 @@ As a plugin:
 /plugin install agent-names@sweatshop-ai
 ```
 
-That gives you the naming hook and the skill. It does not touch your statusline
-or your shell rc, because a plugin cannot. See
-[using it with your own statusline](#using-it-with-your-own-statusline).
+That gives you the naming hook and the skill. Your statusline and shell rc are
+not touched.
 
-Or from a checkout, which also wires the statusline for you:
+**The name in your statusline** takes one command, because a plugin cannot
+declare one. The first session after a user-scope install tells you:
+
+```bash
+python3 ~/.claude/agent-names/statusline.py --add
+```
+
+It adds `statusLine` to your user `settings.json`, changing no other key, after
+copying the file to `settings.json.bak-an`. The command it writes keeps working
+across plugin updates. Where you already have a statusline it changes nothing;
+see [using it with your own statusline](#using-it-with-your-own-statusline)
+(the `scripts/` paths there are those of a checkout).
+(Under `CLAUDE_CONFIG_DIR`, read that directory for `~/.claude`.)
+
+**Removing it.** Uninstalling a plugin runs nothing, so run this, or
+`./uninstall.sh` from a checkout:
+
+```bash
+python3 ~/.claude/agent-names/statusline.py --remove
+```
+
+If you uninstall or disable the plugin without it, the line is empty.
+
+Or from a checkout, which wraps your statusline in one go:
 
 ```bash
 git clone https://github.com/sweatshop-ai/cc-agent-names.git
@@ -177,7 +199,8 @@ The installer backs up everything it touches, then registers a `SessionStart`
 hook and points `statusLine` at `scripts/statusline.py`, which shows the name
 followed by whatever statusline you already had.
 
-Pick one or the other. Running both registers the hook twice.
+Pick one or the other. Running both registers the hook twice. `install.sh` takes
+over a statusline the plugin command added.
 
 ```bash
 WRAP_STATUSLINE=0 ./install.sh   # leave the statusline alone

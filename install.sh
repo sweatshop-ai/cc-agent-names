@@ -135,7 +135,7 @@ if [[ ${WRAP_STATUSLINE:-1} == 1 ]]; then
     fi
 
     ROOT="$ROOT" SETTINGS="$SETTINGS" STATE="$STATE" python3 <<'PY'
-import json, os, shlex, shutil
+import json, os, shlex, shutil, sys
 
 root, settings_path, state = os.environ["ROOT"], os.environ["SETTINGS"], os.environ["STATE"]
 wrapper = f"{root}/scripts/statusline.py"
@@ -154,7 +154,17 @@ current = settings.get("statusLine")
 if isinstance(current, dict):
     cmd = current.get("command", "")
     # Preserve the statusline you already had; never re-wrap our own wrapper.
-    if cmd and cmd not in (wrapper, shlex.quote(wrapper)):
+    # So are the plugin's launcher and its cached renderer: wrapped, either would
+    # run inside itself.
+    sys.path.insert(0, os.path.dirname(wrapper))
+    import statusline_launcher
+    ours = (wrapper, shlex.quote(wrapper), statusline_launcher.command_for(state))
+    if cmd and cmd not in ours and statusline_launcher.renderers(cmd) \
+            and not statusline_launcher.alone(cmd):
+        # Saved, it would run inside itself; replaced, the rest of it is lost.
+        print("statusLine left as it is: it runs agent-names inside a longer command")
+        sys.exit(0)
+    if cmd and cmd not in ours and not statusline_launcher.renderers(cmd):
         cfg["statusline"] = cmd
 
 inner = cfg.get("statusline", "")
@@ -188,6 +198,9 @@ with open(settings_path, "w", encoding="utf-8") as fh:
 print(f"statusLine wrapped (fast renderer: {'on' if cfg['fast'] else 'off'})")
 PY
 fi
+# Settled, WRAP_STATUSLINE=0 included: the hook of a plugin install of this
+# project must not wire it too. Last, so a failed install settles nothing.
+touch "$STATE/statusline-wired"
 
 # --- adopt sessions that are already running --------------------------------
 # Without this, sessions open at install time keep names like `webapp-94`

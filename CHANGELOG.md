@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A plugin install can put the name in the status line with one command**: Claude Code takes no `statusLine` from a plugin, so the first session after a user-scope install says to run `agent-names/statusline.py --add`. It adds the line only where there is none (backup `settings.json.bak-an`) and keeps working across plugin updates; `--remove` or `./uninstall.sh` takes it out. The hook itself never writes `settings.json`. The shipped hook command now runs from a path with a space.
 - **On macOS, two live sessions no longer get the same name (#1)**: liveness was read from `/proc`, which macOS does not have, so every record read as not live and only the 30-second reservation kept a name from being handed out twice. `registry.process` now reads `/proc/<pid>/stat` where there is one and asks `ps` where there is none, matching `procStart` in the form Claude Code writes there. On macOS the status line starts one `ps` per render for a session it has to look up. The Codex adapter is still Linux only.
 - **The "take any record" fallbacks are for native Windows only**: on macOS the SessionStart hook and `registry.own_sessions` require a live record, as on Linux. Windows has no way to ask, and no process is ever signalled there.
 - **The macOS CI job is blocking.**
