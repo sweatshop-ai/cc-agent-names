@@ -31,6 +31,7 @@ import claude_session  # noqa: E402
 import memory  # noqa: E402
 import naming  # noqa: E402
 import registry  # noqa: E402
+import statusline_setup  # noqa: E402
 
 # Claude Code writes the peer file at startup; the hook can win the race.
 WAIT_TOTAL = 3.0
@@ -66,13 +67,25 @@ def context(name, warnings=()):
     return " ".join([text, *warnings])
 
 
-def emit(name, event="SessionStart", warnings=()):
-    if not naming.valid(name):
-        return                # a name another tool wrote is not echoed to the model
+def say(text, event):
     json.dump({"hookSpecificOutput": {
         "hookEventName": event,
-        "additionalContext": context(name, warnings),
+        "additionalContext": text,
     }}, sys.stdout)
+
+
+def emit(name, event="SessionStart", warnings=()):
+    if not naming.valid(name):
+        return False          # a name another tool wrote is not echoed to the model
+    say(context(name, warnings), event)
+    return True
+
+
+def wire_statusline(cfg):
+    try:
+        return statusline_setup.on_session_start(cfg)
+    except Exception:
+        return ""             # naming goes on without a status line
 
 
 def main():
@@ -87,9 +100,19 @@ def main():
     settings = naming.Settings.from_env()
     cfg = settings.cfg
 
+    # The status line does not depend on the name, and what it has to say is said
+    # once, so it goes out even when this session gets no name.
+    note = wire_statusline(cfg) if event == "SessionStart" else ""
+    if not name_session(payload, session_id, event, settings, note) and note:
+        say(note, event)
+
+
+def name_session(payload, session_id, event, settings, note):
+    """Name the session and tell it; whether anything, `note` included, was said."""
+    cfg = settings.cfg
     path, rec = peer_file(session_id, cfg)
     if not rec:
-        return
+        return False
     # Headless `claude -p` runs are named too, and cannot be told apart: measured
     # on 2.1.252, a headless run writes a peer file like any other and reports
     # `kind: "interactive"`. It takes a name for as long as it runs and gives it
@@ -99,22 +122,23 @@ def main():
         rec["cwd"] = payload["cwd"]
     named = claude_session.name_session(path, rec, settings)
     if not named.name or named.quiet:
-        return                # no name, or one kept but never told (blocked)
+        return False          # no name, or one kept but never told (blocked)
     # Told at its start and whenever the name is new to it; repeating it on every
     # prompt would be noise. A name assigned from outside that the session has
     # not heard yet is told on the next prompt: the boss names a worker seconds
     # after SessionStart, and a session never told answers under a name nobody uses.
     unheard = named.assigned and memory.told(session_id, cfg) != named.name
     if not (named.new or event == "SessionStart" or unheard):
-        return
+        return False
     warnings = named.warnings
     if not named.new and named.name == settings.name:
         # The shell wrapper named a resident at launch and threw the picker's
         # words away; the clash is still there to be told.
         warnings = claude_session.resident_clash(rec, settings)
-    emit(named.name, event, warnings)
+    told = emit(named.name, event, [*warnings, note] if note else warnings)
     if named.assigned:
         memory.mark_told(session_id, named.name, cfg)
+    return told
 
 
 if __name__ == "__main__":

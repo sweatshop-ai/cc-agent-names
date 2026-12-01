@@ -36,6 +36,9 @@ command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 1; }
 scoped_config() { [[ -n ${CLAUDE_CONFIG_DIR:-} && $CLAUDE_CONFIG_DIR != "$HOME/.claude" ]]; }
 
 mkdir -p "$STATE"
+# The status line is settled here, WRAP_STATUSLINE=0 included: the hook of a
+# plugin install of this project must not wire it too.
+touch "$STATE/statusline-wired"
 
 # --- naming hook ----------------------------------------------------------
 # This is what actually names sessions. It runs wherever Claude Code runs, and
@@ -154,7 +157,9 @@ current = settings.get("statusLine")
 if isinstance(current, dict):
     cmd = current.get("command", "")
     # Preserve the statusline you already had; never re-wrap our own wrapper.
-    if cmd and cmd not in (wrapper, shlex.quote(wrapper)):
+    # The plugin's launcher is ours too: wrapping it would run it inside itself.
+    launcher = shlex.quote(os.path.join(os.path.abspath(state), "statusline.py"))
+    if cmd and cmd not in (wrapper, shlex.quote(wrapper), launcher):
         cfg["statusline"] = cmd
 
 inner = cfg.get("statusline", "")

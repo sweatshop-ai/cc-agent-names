@@ -161,11 +161,40 @@ As a plugin:
 /plugin install agent-names@sweatshop-ai
 ```
 
-That gives you the naming hook and the skill. It does not touch your statusline
-or your shell rc, because a plugin cannot. See
-[using it with your own statusline](#using-it-with-your-own-statusline).
+That gives you the naming hook, the skill and the name in your statusline. Your
+shell rc is not touched.
 
-Or from a checkout, which also wires the statusline for you:
+A plugin cannot declare a statusline, so the hook sets it up at the first
+session that starts after the install (a session already open does not count):
+
+- **You have no `statusLine`:** it adds one to your user `settings.json`,
+  changing no other key, after copying the file to `settings.json.bak-an`. It
+  points at `~/.claude/agent-names/statusline.py`, which renders with whichever
+  version of the plugin is installed, so updates do not break it.
+- **You have one already:** it is left as it is. The session is told once to
+  give you the command that puts the name in front of it:
+
+  ```bash
+  python3 ~/.claude/agent-names/statusline.py --wrap
+  ```
+
+This happens once. `~/.claude/agent-names/statusline-wired` records it, so a
+statusline you remove stays removed; delete that file to have it set up again.
+(Under `CLAUDE_CONFIG_DIR`, read that directory for `~/.claude`.)
+
+**Removing it.** Uninstalling a plugin runs nothing, so do this for the
+statusline:
+
+```bash
+python3 ~/.claude/agent-names/statusline.py --remove
+```
+
+It restores the statusline you had, or removes the key if you had none.
+`./uninstall.sh` from a checkout does the same. If you uninstall the plugin
+without it, the line shows your own statusline if you wrapped one and is empty
+otherwise.
+
+Or from a checkout, which wraps your statusline in one go:
 
 ```bash
 git clone https://github.com/sweatshop-ai/cc-agent-names.git
@@ -177,7 +206,9 @@ The installer backs up everything it touches, then registers a `SessionStart`
 hook and points `statusLine` at `scripts/statusline.py`, which shows the name
 followed by whatever statusline you already had.
 
-Pick one or the other. Running both registers the hook twice.
+Pick one or the other. Running both registers the hook twice. They do not fight
+over the statusline: `install.sh` takes over the one the plugin set, and the
+plugin leaves alone whatever `install.sh` decided, `WRAP_STATUSLINE=0` included.
 
 ```bash
 WRAP_STATUSLINE=0 ./install.sh   # leave the statusline alone

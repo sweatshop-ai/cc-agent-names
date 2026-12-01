@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A plugin install shows the name in the status line with no manual step**: Claude Code takes no `statusLine` from a plugin, so the first SessionStart after the install adds one to `settings.json` (backed up to `settings.json.bak-an`), pointing at `agent-names/statusline.py`, which survives plugin updates. An existing status line is never overwritten: the session is told the `--wrap` command once. `--remove` or `./uninstall.sh` takes it out, and it stays out.
+
 ## 0.10.0 (2026-12-01)
 
 - **One adapter names a Claude session**: the SessionStart hook, the status line, `adopt_all` and `agent-name set` now go through `scripts/claude_session.py` (`name_session`, `set_name`) instead of each reading the peer record, picking, writing and releasing on their own. Only `naming.py` reads `nameSource`.
