@@ -153,6 +153,18 @@ check("adopt_all leaves a resident's name alone after /clear", box.name("s-new")
       f"{box.name('s-new')!r} {out.stdout!r}")
 box.close()
 
+# The same, with Claude Code's label put back over the name: adopt_all leaves a
+# process the picker named to its hook, which knows CAN_NAME.
+box = Box()
+rec = box.start("s-new", name="derived-after-clear")
+(box.cfg / "agent-names" / "sessions.json").write_text(json.dumps(
+    {"s-old": {"name": "James", "last_used": int(time.time()), "pid": rec["pid"],
+               "procStart": rec["procStart"]}}))
+out = box.adopt_all()
+check("and with the label reset by /clear, adopt_all leaves it to the session's hook",
+      box.name("s-new") == "derived-after-clear", f"{box.name('s-new')!r} {out.stdout!r}")
+box.close()
+
 
 # --- in process: claude_session itself -------------------------------------------
 
@@ -235,6 +247,57 @@ named, rec, _ = interleaved("swap")
 check("another session's peer file under the same path is left alone",
       rec.get("name") == "derived-label" and rec.get("sessionId") == "another-session"
       and not named.new, f"{rec} {named}")
+
+# A write that fails (disk, permissions) is no name, never the label read
+# before: the hook would announce it. And it leaves no temporary file.
+box = Box()
+box.start("s-1")
+real_replace = claude_session.os.replace
+
+
+def failing(src, dst):
+    if Path(dst) == box.path("s-1"):
+        raise OSError("disk full")
+    return real_replace(src, dst)
+
+
+claude_session.os.replace = failing
+try:
+    named = name(box, "s-1")
+finally:
+    claude_session.os.replace = real_replace
+check("a write that fails gives no name", named == claude_session.Named(), repr(named))
+check("and leaves no temporary file", sorted(p.name for p in (box.cfg / "sessions").iterdir())
+      == [box.path("s-1").name], repr(list((box.cfg / "sessions").iterdir())))
+box.close()
+
+# Two callers that both read the label: the first writes its pick; the second
+# picks the same name again for the same session and finds it already there.
+# The name is in the peer file, so its reservation goes too.
+box = Box()
+box.start("s-1")
+path = box.path("s-1")
+
+
+def already_there(request, st):
+    (box.cfg / "agent-names" / "reservations.json").write_text(
+        json.dumps({"Anna": {"at": time.time(), "sid": "s-1"}}))
+    rec = json.loads(path.read_text())
+    rec["name"] = "Anna"
+    rec.pop("nameSource", None)
+    path.write_text(json.dumps(rec))
+    return pick_name.Pick("Anna")
+
+
+pick_name.pick = already_there
+try:
+    named = name(box, "s-1")
+finally:
+    pick_name.pick = REAL_PICK
+check("a pick another caller already wrote releases its reservation",
+      named.name == "Anna" and box.state("reservations.json") == {},
+      f"{named} {box.state('reservations.json')}")
+box.close()
 
 
 # A picker that fails never blocks the session: no name, the label stays.

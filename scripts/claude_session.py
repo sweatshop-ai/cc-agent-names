@@ -111,13 +111,16 @@ def _name(path, rec, settings, as_read):
     def ok(fresh):
         seen.update(fresh)
         return still_needs(fresh)
-    if not _write(path, chosen.name, ok):
-        # Not written: the reservation stays until it expires, since another
-        # caller may be writing the same pick for this session right now.
-        if seen.get("sessionId") != rec.get("sessionId"):
-            return Named()           # the file is another session's now
-        # A /rename or another label won the race: that is the name in effect.
+    outcome = _write(path, chosen.name, ok)
+    if outcome == FAILED or seen.get("sessionId") != rec.get("sessionId"):
+        return Named()               # no name written, or the file is another session's now
+    if outcome == REFUSED:
+        # A /rename or another caller won the race: that is the name in effect.
         kept = seen.get("name") or ""
+        if kept == chosen.name:
+            memory.release(chosen.name, cfg)   # our pick is in the file already
+        # Otherwise the reservation stays until it expires: another caller may
+        # be writing the same pick for this session right now.
         return Named(kept, assigned=bool(kept) and kept == assigned,
                      quiet=policy.is_blocked(kept))
     # The peer file now says the name is taken: the reservation that covered the
@@ -149,25 +152,39 @@ def _pick(rec, settings, running):
         return pick_name.Pick("")
 
 
+WRITTEN, REFUSED, FAILED = "written", "refused", "failed"
+
+
 def _write(path, name, ok):
     """Put `name` in the peer file if `ok(fresh record)`, atomically: Claude Code
-    may have rewritten the file since it was read, and never a half-written one."""
+    may have rewritten the file since it was read, and never a half-written one.
+
+    WRITTEN, REFUSED when `ok` said no, FAILED when the file could not be read
+    or written. Claude Code writes the file without our lock, so a /rename in
+    the instant between the re-read and the replace is still lost; the re-read
+    makes that window as short as it can be.
+    """
     try:
         with path.open(encoding="utf-8") as fh:
             fresh = json.load(fh)
-        if not isinstance(fresh, dict) or not ok(fresh):
-            return False
-        fresh["name"] = name
-        fresh.pop("nameSource", None)
-        # One temporary file per writer: the hook, the status line and
-        # `agent-name set` can write the same peer file at once.
-        tmp = path.with_name(f"{path.name}.agent-names-{os.getpid()}-tmp")
+    except (OSError, ValueError):
+        return FAILED
+    if not isinstance(fresh, dict) or not ok(fresh):
+        return REFUSED
+    fresh["name"] = name
+    fresh.pop("nameSource", None)
+    # One temporary file per writer: the hook, the status line and
+    # `agent-name set` can write the same peer file at once.
+    tmp = path.with_name(f"{path.name}.agent-names-{os.getpid()}-tmp")
+    try:
         with tmp.open("w", encoding="utf-8") as fh:
             json.dump(fresh, fh)
         os.replace(tmp, path)
     except (OSError, ValueError):
-        return False
-    return True
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        return FAILED
+    return WRITTEN
 
 
 def set_name(session_id, name, cfg=None, proc="/proc"):
@@ -199,6 +216,6 @@ def set_name(session_id, name, cfg=None, proc="/proc"):
                 written["kept"] = fresh.get("name") or ""
                 return False
             return True
-        if not _write(Path(rec["path"]), name, unless_person) and "kept" in written:
+        if _write(Path(rec["path"]), name, unless_person) == REFUSED and "kept" in written:
             return written["kept"]
     return name
