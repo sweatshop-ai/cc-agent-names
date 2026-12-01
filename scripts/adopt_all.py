@@ -55,11 +55,13 @@ def carries_its_name(rec):
 
     That is how a resident started with CAN_NAME (James, on no roster) is told
     from a session that merely carries a stranger's name: this command runs from
-    another shell and cannot see the session's CAN_NAME. Everything else is
+    another shell and cannot see the session's CAN_NAME. After /clear the id is
+    new and the name is found by the process. Everything else is
     `claude_session`'s to decide, as for the hook and the status line.
     """
     name = rec.get("name")
-    return bool(name) and memory.remembered(rec.get("sessionId"), cfg) == name
+    return bool(name) and name in (memory.remembered(rec.get("sessionId"), cfg),
+                                   memory.remembered_by_process(rec, cfg))
 
 
 def copy_state(src, dst):

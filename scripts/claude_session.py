@@ -106,13 +106,24 @@ def _name(path, rec, settings, as_read):
             return False
         return naming.needs_name(fresh, policy, assigned, fixed, running)
 
-    written = _write(path, chosen.name, still_needs)
-    # The peer file now says the name is taken (or the session did not take it):
-    # the reservation that covered the gap has nothing left to cover. Dropping it
-    # keeps a short-lived session from locking its project out of its own name.
+    seen = {}
+
+    def ok(fresh):
+        seen.update(fresh)
+        return still_needs(fresh)
+    if not _write(path, chosen.name, ok):
+        # Not written: the reservation stays until it expires, since another
+        # caller may be writing the same pick for this session right now.
+        if seen.get("sessionId") != rec.get("sessionId"):
+            return Named()           # the file is another session's now
+        # A /rename or another label won the race: that is the name in effect.
+        kept = seen.get("name") or ""
+        return Named(kept, assigned=bool(kept) and kept == assigned,
+                     quiet=policy.is_blocked(kept))
+    # The peer file now says the name is taken: the reservation that covered the
+    # gap has nothing left to cover. Dropping it keeps a short-lived session from
+    # locking its project out of its own name.
     memory.release(chosen.name, cfg)
-    if not written:
-        return Named()
     _carry(sid, rec, settings)       # the pick just rewrote the entry
     return Named(chosen.name, chosen.warnings, new=True, assigned=chosen.name == assigned,
                  quiet=policy.is_blocked(chosen.name))
@@ -148,7 +159,9 @@ def _write(path, name, ok):
             return False
         fresh["name"] = name
         fresh.pop("nameSource", None)
-        tmp = path.with_suffix(".json.agent-names-tmp")
+        # One temporary file per writer: the hook, the status line and
+        # `agent-name set` can write the same peer file at once.
+        tmp = path.with_name(f"{path.name}.agent-names-{os.getpid()}-tmp")
         with tmp.open("w", encoding="utf-8") as fh:
             json.dump(fresh, fh)
         os.replace(tmp, path)
@@ -180,6 +193,8 @@ def set_name(session_id, name, cfg=None, proc="/proc"):
         written = {}
 
         def unless_person(fresh):
+            if fresh.get("sessionId") != session_id:
+                return False         # the process ended and its pid went to another session
             if naming.by_person(fresh):
                 written["kept"] = fresh.get("name") or ""
                 return False

@@ -200,6 +200,19 @@ def ran_as(rec, cfg=None):
                for e in load_map(state_dir(cfg) / "sessions.json").values())
 
 
+def remembered_by_process(rec, cfg=None):
+    """The name the picker gave the process in `rec`, under whatever session id,
+    or None. /clear changes the id, not the process."""
+    pid, start = rec.get("pid"), str(rec.get("procStart") or "")
+    if not pid or not start:
+        return None
+    for entry in load_map(state_dir(cfg) / "sessions.json").values():
+        if isinstance(entry, dict) and entry.get("pid") == pid \
+                and str(entry.get("procStart") or "") == start:
+            return entry.get("name")
+    return None
+
+
 def carry(session_id, rec, cfg=None, timeout=None):
     """Keep a session's name across a change of session id.
 

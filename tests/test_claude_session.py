@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,6 +19,10 @@ ADOPT = ROOT / "scripts" / "adopt_all.py"
 for var in ("CAN_NAMES", "CAN_BLOCKLIST", "CAN_AREAS", "CAN_NAME", "CAN_SEED",
             "CLAUDE_CODE_SESSION_NAME", "TMUX", "TMUX_PANE"):
     os.environ.pop(var, None)
+
+if not Path("/proc/self/stat").exists():
+    print("skipped: these tests start real processes and read /proc (Linux only)")
+    sys.exit(0)
 
 failures = []
 
@@ -135,6 +140,19 @@ check("the status line shows the label of a session it does not name",
       "fix-the-login-bug" in out.stdout and box.name("s-t") == "fix-the-login-bug", repr(out.stdout))
 box.close()
 
+# After /clear the session has a new id; the name the picker gave its process
+# is still its own. adopt_all cannot see CAN_NAME, so a resident named off the
+# roster is known by its process.
+box = Box()
+rec = box.start("s-new", name="James")
+(box.cfg / "agent-names" / "sessions.json").write_text(json.dumps(
+    {"s-old": {"name": "James", "last_used": int(time.time()), "pid": rec["pid"],
+               "procStart": rec["procStart"]}}))
+out = box.adopt_all()
+check("adopt_all leaves a resident's name alone after /clear", box.name("s-new") == "James",
+      f"{box.name('s-new')!r} {out.stdout!r}")
+box.close()
+
 
 # --- in process: claude_session itself -------------------------------------------
 
@@ -164,6 +182,8 @@ def interleaved(mode, **more):
     path = box.path("s-1")
 
     def pick(request, st):
+        (box.cfg / "agent-names" / "reservations.json").write_text(
+            json.dumps({"Zed": {"at": time.time(), "sid": "s-1"}}))
         rec = json.loads(path.read_text())
         if mode == "rename":
             rec.update(name="Custom", nameSource="user")
@@ -189,9 +209,15 @@ def interleaved(mode, **more):
     return named, rec, reserved
 
 
-named, rec, _ = interleaved("rename")
+named, rec, reserved = interleaved("rename")
 check("a /rename that lands between read and write is kept",
       rec.get("name") == "Custom" and rec.get("nameSource") == "user" and not named.new, f"{rec} {named}")
+check("and the session answers to it: the status line shows the rename, not the old label",
+      named.name == "Custom", repr(named))
+check("a write that did not happen leaves the reservation to expire (another writer may be "
+      "putting the same pick in this file)", "Zed" in reserved, repr(reserved))
+named, rec, reserved = interleaved("other")
+check("a write that happened releases it", reserved == {}, repr(reserved))
 named, rec, _ = interleaved("other")
 check("another field written between read and write is kept when the name is written",
       rec.get("name") == "Zed" and rec.get("updatedAt") == 99 and named == ("Zed", (), True, False, False),
@@ -311,6 +337,33 @@ check("and writes over Claude Code's label, remembered as assigned",
       claude_session.set_name("s-d", "reviewer-1", box.cfg) == "reviewer-1"
       and box.name("s-d") == "reviewer-1" and "nameSource" not in box.rec("s-d")
       and box.state("sessions.json")["s-d"]["assigned"] is True)
+box.close()
+
+
+# The process behind a session id can end, and its pid be reused, while
+# `agent-name set` waits for the lock: the peer file then belongs to another
+# session, which must not get this one's name.
+import memory  # noqa: E402
+
+box = Box()
+box.start("s-d")
+real_change = memory.change_sessions
+
+
+def swapped(cfg, change, **kw):
+    rec = box.rec("s-d")
+    rec.update(sessionId="s-other", name="other-label")
+    box.path("s-d").write_text(json.dumps(rec))
+    return real_change(cfg, change, **kw)
+
+
+memory.change_sessions = swapped
+try:
+    claude_session.set_name("s-d", "reviewer-1", box.cfg)
+finally:
+    memory.change_sessions = real_change
+check("set_name leaves alone a peer file another session took over meanwhile",
+      box.rec("s-d").get("name") == "other-label", repr(box.rec("s-d")))
 box.close()
 
 # A task subagent keeps its label: it says what the task is.
