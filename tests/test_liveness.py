@@ -88,7 +88,7 @@ try:
     claude_session.name_session(second_path, second_rec, settings)
     names = [json.loads(p.read_text())["name"] for p in (first_path, second_path)]
     check("a second live session does not get the first session's name",
-          names[0] == "Anna" and names[1] != "Anna", repr(names))
+          names == ["Anna", "Anna-2"], repr(names))
 
     rec = json.loads(first_path.read_text())
     check("a live process is live", registry.is_live(rec, "/proc"))
@@ -137,6 +137,9 @@ try:
     check("ps: a zombie is not live", not registry.is_live(mine))
     registry.PS = str(Path(tmp.name) / "no-ps-here")
     check("with no ps to ask, nothing is claimed live", registry.process(os.getpid()) is None)
+    mine = registry.own_sessions(cfg=cfg, env={"CLAUDE_CODE_SESSION_ID": "s-2"})
+    check("with neither /proc nor ps, the session id alone still finds the session",
+          [r["sessionId"] for r in mine] == ["s-2"], repr(mine))
     registry.PS = real_ps
 
     # Native Windows: liveness cannot be asked there. `os.kill(pid, 0)` is not a

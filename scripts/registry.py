@@ -66,14 +66,18 @@ WINDOWS = os.name == "nt"
 
 def has_proc(proc="/proc"):
     """Whether processes are described under `proc`: not on macOS, and not by a
-    mount point with nothing mounted on it."""
-    return Path(proc, "self", "stat").exists()
+    mount point with nothing mounted on it or one that refuses a look."""
+    try:
+        return Path(proc, "self", "stat").exists()
+    except OSError:
+        return False
 
 
 def can_tell(proc="/proc"):
-    """Whether liveness can be asked here at all: not on native Windows, where a
-    caller that holds a session id has to take the record on that alone."""
-    return has_proc(proc) or not WINDOWS
+    """Whether liveness can be asked here at all: not on native Windows, nor
+    with neither /proc nor `ps`. A caller that holds a session id then has to
+    take the record on that alone."""
+    return has_proc(proc) or (not WINDOWS and os.path.exists(PS))
 
 
 def process(pid, proc="/proc"):
@@ -87,7 +91,10 @@ def process(pid, proc="/proc"):
         pid = int(pid)
     except (TypeError, ValueError, OverflowError):
         return None
-    return _from_proc(pid, proc) if has_proc(proc) else _from_ps(pid)
+    # A tree the caller names is read as it is; only a missing /proc means `ps`.
+    if str(proc) == "/proc" and not has_proc(proc):
+        return _from_ps(pid)
+    return _from_proc(pid, proc)
 
 
 def _from_proc(pid, proc):

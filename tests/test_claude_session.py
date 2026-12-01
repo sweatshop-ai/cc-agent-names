@@ -15,6 +15,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import registry  # noqa: E402
+
+if not registry.can_tell():
+    print("skipped: these tests need real processes whose liveness can be asked")
+    sys.exit(0)
+
 STATUSLINE = ROOT / "scripts" / "statusline.py"
 ADOPT = ROOT / "scripts" / "adopt_all.py"
 

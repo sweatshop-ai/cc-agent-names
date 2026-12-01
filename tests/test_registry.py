@@ -182,8 +182,6 @@ w.close()
 # The /proc reader itself, so here (and only here) a stat line is written.
 with tempfile.TemporaryDirectory() as tmp:
     proc = Path(tmp)
-    (proc / "self").mkdir()
-    (proc / "self" / "stat").write_text("")
     for pid, line in ((100, "100 (claude (x) y) T 50 0 0 34820 " + "0 " * 14 + "5000 0"),
                       (300, "300 (short) S 1 0")):
         (proc / str(pid)).mkdir()
@@ -195,6 +193,26 @@ with tempfile.TemporaryDirectory() as tmp:
           registry.process(999, proc=proc) is None and registry.process("x", proc=proc) is None)
     check("process() answers None for a stat line too short to hold a start time",
           registry.process(300, proc=proc) is None)
+    check("a tree the caller names is never swapped for the system's own processes",
+          registry.process(os.getpid(), proc=proc) is None)
+
+real_exists = Path.exists
+
+
+def denied(self, *a, **k):
+    if str(self).endswith("self/stat"):
+        raise PermissionError(13, "denied", str(self))
+    return real_exists(self, *a, **k)
+
+
+Path.exists = denied
+try:
+    answer = registry.has_proc()
+except OSError as err:
+    answer = err
+finally:
+    Path.exists = real_exists
+check("a /proc that refuses a look is no /proc, not a crash", answer is False, repr(answer))
 
 w = World()
 w.process(1, ppid=0)
