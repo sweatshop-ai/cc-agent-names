@@ -201,9 +201,12 @@ def run_codex(name):
         w.close()
 
 
-check("the Codex hook says nothing about a record that holds an invalid name",
-      run_codex(INJECTION).strip() == "")
-check("and still tells a Codex session holding Zoë its name", "Zoë" in run_codex("Zoë"))
+if registry.has_proc():
+    check("the Codex hook says nothing about a record that holds an invalid name",
+          run_codex(INJECTION).strip() == "")
+    check("and still tells a Codex session holding Zoë its name", "Zoë" in run_codex("Zoë"))
+else:
+    print("skipped: the Codex hook is Linux only")
 
 print()
 if failures:

@@ -311,7 +311,7 @@ rec.update(sessionId="s-new", name="derived-label", nameSource="derived")
 life.path("w").write_text(json.dumps(rec))
 # The entry names an earlier process with this pid: same pid, another start time.
 sess = json.loads((life.cfg / "agent-names" / "sessions.json").read_text())
-sess["s-old"]["procStart"] = str(int(rec["procStart"]) - 1)
+sess["s-old"]["procStart"] = rec["procStart"] + "-earlier"
 (life.cfg / "agent-names" / "sessions.json").write_text(json.dumps(sess))
 life.fire("s-new", "SessionStart", "startup")
 check("the same pid with another start time does not inherit the name",
