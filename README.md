@@ -325,7 +325,7 @@ paper over the rest:
 **What the shell wrapper buys.** Setting `CLAUDE_CODE_SESSION_NAME` before
 Claude starts is in time, so those envelopes read `Yuki` too. That is the only
 difference. It costs a line in your shell rc, only covers sessions launched
-from that shell, and does not work on Windows. That is why it is opt-in:
+from that shell, and needs bash or zsh. That is why it is opt-in:
 
 ```bash
 SHELL_RC=1 ./install.sh
@@ -528,9 +528,11 @@ touched.
 
 ## Requirements
 
-Claude Code ≥ 2.1 and `python3`. The hook path works on Linux, macOS and
-Windows; the optional shell wrapper needs bash or zsh, and warns rather than
-going quiet if it is sourced from anything else.
+Claude Code ≥ 2.1 and `python3`. The hook path works on Linux and macOS.
+Native Windows is not supported: the hook imports `fcntl`, which Windows does
+not have, so it fails at import there. Under WSL it runs as Linux. The optional
+shell wrapper needs bash or zsh, and warns rather than going quiet if it is
+sourced from anything else.
 
 Tested on Linux, under bash 5.2 and zsh 5.9. CI also runs the tests on macOS;
 installing and running on a real Mac is not yet verified end to end. The Codex
