@@ -13,16 +13,19 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import registry  # noqa: E402
+
+if not registry.can_tell():
+    print("skipped: these tests need real processes whose liveness can be asked")
+    sys.exit(0)
+
 STATUSLINE = ROOT / "scripts" / "statusline.py"
 ADOPT = ROOT / "scripts" / "adopt_all.py"
 
 for var in ("CAN_NAMES", "CAN_BLOCKLIST", "CAN_AREAS", "CAN_NAME", "CAN_SEED",
             "CLAUDE_CODE_SESSION_NAME", "TMUX", "TMUX_PANE"):
     os.environ.pop(var, None)
-
-if not Path("/proc/self/stat").exists():
-    print("skipped: these tests start real processes and read /proc (Linux only)")
-    sys.exit(0)
 
 failures = []
 
@@ -48,9 +51,9 @@ class Box:
         proc = subprocess.Popen(["sleep", "300"], stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
         self.procs[sid] = proc
-        stat = Path(f"/proc/{proc.pid}/stat").read_text()
+        start = registry.process(proc.pid)["start"]
         rec = {"pid": proc.pid, "sessionId": sid, "cwd": cwd, "kind": "interactive",
-               "name": name, "procStart": stat[stat.rindex(")") + 2:].split()[19], **more}
+               "name": name, "procStart": start, **more}
         if source:
             rec["nameSource"] = source
         self.path(sid).write_text(json.dumps(rec))

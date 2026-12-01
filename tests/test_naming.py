@@ -15,6 +15,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import registry  # noqa: E402
 HOOK = ROOT / "hooks" / "session_start_name.py"
 ROSTER = [ln.strip() for ln in (ROOT / "data" / "names.txt").read_text().splitlines()
           if ln.strip() and not ln.startswith("#")]
@@ -31,8 +33,8 @@ def run_hook(record, event="SessionStart"):
         # The hook names only a live session's record, so the record is a real process's.
         live = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
-        stat = Path(f"/proc/{live.pid}/stat").read_text()
-        record = dict(record, pid=live.pid, procStart=stat[stat.rindex(")") + 2:].split()[19])
+        start = registry.process(live.pid)["start"]
+        record = dict(record, pid=live.pid, procStart=start)
         peer = sessions / f"{live.pid}.json"
         peer.write_text(json.dumps(record))
         env = dict(os.environ, CLAUDE_CONFIG_DIR=str(cfg))
@@ -160,9 +162,9 @@ class Life:
         if pid not in self.real:
             self.real[pid] = subprocess.Popen(["sleep", "300"])
         child = self.real[pid].pid
-        stat = Path(f"/proc/{child}/stat").read_text()
+        start = registry.process(child)["start"]
         rec = {"pid": child, "sessionId": sid, "cwd": self.cwd, "kind": kind,
-               "name": name, "procStart": stat[stat.rindex(")") + 2:].split()[19]}
+               "name": name, "procStart": start}
         if source:
             rec["nameSource"] = source
         self._path(pid).write_text(json.dumps(rec))

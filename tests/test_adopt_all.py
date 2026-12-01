@@ -17,6 +17,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import registry  # noqa: E402
 HOOK = ROOT / "hooks" / "session_start_name.py"
 ADOPT = ROOT / "scripts" / "adopt_all.py"
 
@@ -66,10 +68,9 @@ class Laptop:
         return sid
 
     def write(self, sid, name, source="derived", **more):
-        stat = Path(f"/proc/{self.real[sid].pid}/stat").read_text()
         rec = {"pid": self.real[sid].pid, "sessionId": sid, "cwd": self.cwd[sid],
                "kind": "interactive", "name": name,
-               "procStart": stat[stat.rindex(")") + 2:].split()[19], **more}
+               "procStart": registry.process(self.real[sid].pid)["start"], **more}
         if source:
             rec["nameSource"] = source
         self.peer(sid).write_text(json.dumps(rec))

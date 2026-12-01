@@ -18,6 +18,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import registry  # noqa: E402
 PICK = ROOT / "scripts" / "pick_name.py"
 HOOK = ROOT / "hooks" / "session_start_name.py"
 AGENT_NAME = ROOT / "bin" / "agent-name"
@@ -73,9 +75,9 @@ import threading  # noqa: E402
 def live_peer(c, key, sid, name, kind="interactive", source=None):
     """A peer file for a real process, as Claude Code writes it."""
     proc = subprocess.Popen(["sleep", "300"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    stat = Path(f"/proc/{proc.pid}/stat").read_text()
+    start = registry.process(proc.pid)["start"]
     rec = {"pid": proc.pid, "sessionId": sid, "cwd": c.cwd, "kind": kind, "name": name,
-           "procStart": stat[stat.rindex(")") + 2:].split()[19]}
+           "procStart": start}
     if source:
         rec["nameSource"] = source
     path = c.cfg / "sessions" / f"{key}.json"

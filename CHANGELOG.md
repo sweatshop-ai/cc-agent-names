@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **On macOS, two live sessions no longer get the same name (#1)**: liveness was read from `/proc`, which macOS does not have, so every record read as not live and only the 30-second reservation kept a name from being handed out twice. `registry.process` now reads `/proc/<pid>/stat` where there is one and asks `ps` where there is none, matching `procStart` in the form Claude Code writes there. On macOS the status line starts one `ps` per render for a session it has to look up. The Codex adapter is still Linux only.
+- **The "take any record" fallbacks are for native Windows only**: on macOS the SessionStart hook and `registry.own_sessions` require a live record, as on Linux. Windows has no way to ask, and no process is ever signalled there.
+- **The macOS CI job is blocking.**
+
 ## 0.10.0 (2026-12-01)
 
 - **One adapter names a Claude session**: the SessionStart hook, the status line, `adopt_all` and `agent-name set` now go through `scripts/claude_session.py` (`name_session`, `set_name`) instead of each reading the peer record, picking, writing and releasing on their own. Only `naming.py` reads `nameSource`.
