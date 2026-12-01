@@ -159,6 +159,11 @@ if isinstance(current, dict):
     sys.path.insert(0, os.path.dirname(wrapper))
     import statusline_launcher
     ours = (wrapper, shlex.quote(wrapper), statusline_launcher.command_for(state))
+    if cmd and cmd not in ours and statusline_launcher.renderers(cmd) \
+            and not statusline_launcher.alone(cmd):
+        # Saved, it would run inside itself; replaced, the rest of it is lost.
+        print("statusLine left as it is: it runs agent-names inside a longer command")
+        sys.exit(0)
     if cmd and cmd not in ours and not statusline_launcher.renderers(cmd):
         cfg["statusline"] = cmd
 

@@ -59,8 +59,13 @@ def on_session_start(cfg):
     if current is None:
         return ("Tell the user once: their status line does not show the session name yet. "
                 f"To add it: python3 {ours} --add (--remove undoes it).")
-    if launcher.renderers(launcher.command_of(current)):
+    command = launcher.command_of(current)
+    if launcher.in_plugin_cache(command):
+        return ("Tell the user once: their status line runs agent-names from a versioned "
+                "path that the next plugin update breaks. To fix it: remove the statusLine "
+                f"key from settings.json, then run python3 {ours} --add")
+    if launcher.renderers(command):
         return ""
     return ("Tell the user once: agent-names left their status line as it is, so it does "
-            "not show the session name. The agent-names README says how to use it with "
-            "their own status line.")
+            "may not show the session name. If it does not, the agent-names README says how "
+            "to use it with their own status line.")

@@ -174,7 +174,8 @@ python3 ~/.claude/agent-names/statusline.py --add
 It adds `statusLine` to your user `settings.json`, changing no other key, after
 copying the file to `settings.json.bak-an`. The command it writes keeps working
 across plugin updates. Where you already have a statusline it changes nothing;
-see [using it with your own statusline](#using-it-with-your-own-statusline).
+see [using it with your own statusline](#using-it-with-your-own-statusline)
+(the `scripts/` paths there are those of a checkout).
 (Under `CLAUDE_CONFIG_DIR`, read that directory for `~/.claude`.)
 
 **Removing it.** Uninstalling a plugin runs nothing, so run this, or

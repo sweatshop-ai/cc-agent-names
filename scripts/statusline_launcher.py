@@ -11,6 +11,7 @@ from the plugin: it has to work when the plugin is gone.
     statusline.py --add      add it to settings.json, where there is no statusLine
     statusline.py --remove   take it out of settings.json again
 """
+import io
 import json
 import os
 import re
@@ -104,30 +105,50 @@ def command_of(status_line):
     return status_line.get("command", "") if isinstance(status_line, dict) else ""
 
 
+def words(command):
+    """The command's words as a shell splits them: `x|cat` is x, |, cat."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    try:
+        return list(lexer)
+    except ValueError:
+        return []
+
+
 def renderers(command):
     """The agent-names renderers a statusLine command runs."""
-    try:
-        parts = shlex.split(command)
-    except ValueError:
-        parts = []
+    parts = words(command)
     # Any word: `python3 .../statusline.py` runs it as much as the path alone.
     paths = (Path(part).expanduser() for part in [*parts, command])
     return [p for p in paths if p.name == RENDERER and (
         (p.parent / "claude_session.py").exists() or "agent-names" in str(p))]
 
 
+def in_plugin_cache(command):
+    """Whether it runs a renderer by its versioned path, which an update moves."""
+    return any({"plugins", "cache"} <= set(p.parts) for p in renderers(command))
+
+
+def alone(command):
+    """Whether the command is a renderer and nothing around it."""
+    parts = words(command)
+    return "\n" not in command and (len(parts) == 1 or (
+        len(parts) == 2 and Path(parts[0]).name.startswith("python")))
+
+
 def add(state):
     ours = command_for(state)
     new = {"type": "command", "command": ours, "padding": 0}
     settings_path = state.parent / "settings.json"
-    if load(settings_path).get("statusLine") is None:
+    had_none = load(settings_path).get("statusLine") is None
+    current = set_status_line(settings_path, lambda line: new if line is None else line)
+    if had_none and command_of(current) == ours:
         # An inner command remembered from an earlier install is not brought back.
         config = load(state / "config.json")
         if config.pop("statusline", None) is not None:
             config.pop("statusline_original", None)
             config.pop("fast", None)
             write_atomic(state / "config.json", json.dumps(config, indent=2))
-    current = set_status_line(settings_path, lambda line: new if line is None else line)
     if command_of(current) == ours:
         print(f"The status line shows the session name. Undo: python3 {ours} --remove")
     else:
@@ -153,16 +174,25 @@ def version_key(root):
     return [int(n) for n in re.findall(r"\d+", root.name)]
 
 
-def disabled(state, root):
-    """Whether the user settings no longer turn this plugin on."""
-    try:
-        enabled = load(state.parent / "settings.json").get("enabledPlugins") or {}
-        return enabled.get(f"{root.parent.name}@{root.parent.parent.name}") is not True
-    except (OSError, ValueError, AttributeError):
-        return True
+def disabled(state, root, project=None):
+    """Whether the settings do not turn this plugin on: the project's local ones
+    first, then the project's, then the user's, the first that names it."""
+    key = f"{root.parent.name}@{root.parent.parent.name}"
+    files = [state.parent / "settings.json"]
+    if project:
+        files[:0] = [Path(project) / ".claude" / name
+                     for name in ("settings.local.json", "settings.json")]
+    for path in files:
+        try:
+            enabled = load(path).get("enabledPlugins") or {}
+            if key in enabled:
+                return enabled[key] is not True
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+    return True
 
 
-def installed(state):
+def installed(state, project=None):
     """The plugin directory to render with, or None when it is uninstalled or disabled.
 
     The one the last session ran from, unless an update has replaced it since:
@@ -173,7 +203,7 @@ def installed(state):
         root = Path((state / "plugin-root").read_text(encoding="utf-8").strip())
     except OSError:
         return None
-    if disabled(state, root):
+    if disabled(state, root, project):
         return None
 
     def usable(path):
@@ -188,8 +218,18 @@ def installed(state):
     return max(others, key=version_key, default=None)
 
 
+def project_of(payload):
+    try:
+        data = json.loads(payload)
+        return (data.get("workspace") or {}).get("project_dir") or data.get("cwd")
+    except (ValueError, AttributeError):
+        return None
+
+
 def render(state):
-    root = installed(state)
+    payload = sys.stdin.read()
+    sys.stdin = io.StringIO(payload)     # the renderer reads it too
+    root = installed(state, project_of(payload))
     if root:
         # In this process: a second interpreter would be paid on every render.
         runpy.run_path(str(root / "scripts" / RENDERER), run_name="__main__")

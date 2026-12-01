@@ -88,10 +88,10 @@ def settings(cfg):
     return json.loads((Path(cfg) / "settings.json").read_text())
 
 
-def bar(cfg, name="Yuki"):
+def bar(cfg, name="Yuki", payload=None):
     """What the configured statusLine command prints, run by a shell as Claude Code does."""
     command = settings(cfg)["statusLine"]["command"]
-    r = subprocess.run(command, shell=True, input=json.dumps({"session_id": "s-1"}),
+    r = subprocess.run(command, shell=True, input=json.dumps(payload or {"session_id": "s-1"}),
                        env=env_for(cfg, CLAUDE_CODE_SESSION_NAME=name, AGENT_NAME_COLOR="off"),
                        capture_output=True, text=True, timeout=60)
     return r.stdout.strip() if r.returncode == 0 else f"exit {r.returncode}: {r.stderr}"
@@ -282,10 +282,70 @@ def shipped_command(cfg):
           r.returncode == 0 and (cfg / "agent-names" / "statusline.py").exists(), r.stderr)
 
 
+def cached_pipeline(cfg):
+    root = plugin(cfg)
+    command = f"'{root}/scripts/statusline.py'|cat"
+    put_settings(cfg, {"statusLine": {"type": "command", "command": command}})
+    before = snapshot(cfg)
+    script(cfg, "install.sh", NO_HOOK="1")
+    check("install.sh leaves a pipeline around our renderer as it is, saving nothing",
+          snapshot(cfg) == before and not (cfg / "agent-names" / "config.json").exists())
+
+
+def launcher_pipeline(cfg):
+    hook(cfg, plugin(cfg))
+    put_settings(cfg, {"statusLine": {
+        "type": "command", "command": f"python3 '{cfg}/agent-names/statusline.py' | tr a-z A-Z"}})
+    before = snapshot(cfg)
+    script(cfg, "install.sh", NO_HOOK="1")
+    check("nor does it replace a pipeline around the launcher", snapshot(cfg) == before)
+
+
+def project_disabled(cfg):
+    hook(cfg, plugin(cfg))
+    run(cfg, "--add")
+    project = cfg.parent / "project"
+    (project / ".claude").mkdir(parents=True)
+    local = project / ".claude" / "settings.local.json"
+    local.write_text(json.dumps({"enabledPlugins": {"agent-names@mkt": False}}))
+    payload = {"session_id": "s-1", "workspace": {"project_dir": str(project)}}
+    check("a project that disables the plugin gets no name", bar(cfg, payload=payload) == "",
+          bar(cfg, payload=payload))
+    local.unlink()
+    check("and elsewhere it still does", bar(cfg, payload=payload) == "Yuki",
+          bar(cfg, payload=payload))
+
+
+def add_that_fails(cfg):
+    hook(cfg, plugin(cfg))
+    (cfg / "agent-names" / "config.json").write_text(json.dumps({"statusline": "echo mine"}))
+    code = ("import sys\n"
+            f"sys.path.insert(0, {str(ROOT / 'scripts')!r})\n"
+            "import statusline_launcher as l\n"
+            "from pathlib import Path\n"
+            "def fail(*a): raise OSError('disk full')\n"
+            "l.set_status_line = fail\n"
+            f"l.add(Path({str(cfg / 'agent-names')!r}))\n")
+    r = subprocess.run([sys.executable, "-c", code], env=env_for(cfg), capture_output=True,
+                       text=True, timeout=60)
+    check("a failed --add keeps the remembered command",
+          "disk full" in r.stderr and our_config(cfg).get("statusline") == "echo mine", r.stderr)
+
+
+def hand_set_cache_path(cfg):
+    root = plugin(cfg)
+    put_settings(cfg, {"statusLine": {"type": "command",
+                                      "command": f"'{root}/scripts/statusline.py'"}})
+    told = hook(cfg, root)
+    check("a versioned path is reported as breaking, with the way out",
+          "--add" in told and "update" in told, told)
+
+
 for fn in (fresh_install, existing_status_line, plugin_update, disabled_plugin, says_nothing,
            linked_settings, install_sh_after_add, install_sh_over_other_spellings,
            hook_after_install_sh, failed_install_sh, uninstall_sh, mode_restored,
-           shipped_command):
+           shipped_command, cached_pipeline, launcher_pipeline, project_disabled,
+           add_that_fails, hand_set_cache_path):
     case(fn)
 
 print()
