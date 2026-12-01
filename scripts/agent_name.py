@@ -28,14 +28,13 @@ This is the only way in for other tools. The files under
 `$CLAUDE_CONFIG_DIR/agent-names/` are this plugin's own.
 """
 import json
-import os
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import areas  # noqa: E402
 import blocklist  # noqa: E402
+import claude_session  # noqa: E402
 import memory  # noqa: E402
 import naming  # noqa: E402
 import registry  # noqa: E402
@@ -44,41 +43,9 @@ import registry  # noqa: E402
 state_dir = memory.state_dir
 
 
-def _write_peer(path, name):
-    """Put the name in the peer file unless a person named the session."""
-    fresh = json.loads(path.read_text(encoding="utf-8"))
-    if fresh.get("nameSource") == "user":
-        return fresh.get("name") or ""
-    fresh["name"] = name
-    fresh.pop("nameSource", None)
-    tmp = path.with_suffix(".json.agent-names-tmp")
-    tmp.write_text(json.dumps(fresh), encoding="utf-8")
-    os.replace(tmp, path)
-    return name
-
-
 def set_name(session_id, name, cfg=None, proc="/proc"):
     """Name the session and remember it as assigned. Returns the name in effect."""
-    rec = registry.by_sid(session_id, cfg, proc)
-    if rec and registry.is_live(rec, proc) and rec.get("nameSource") == "user":
-        return rec.get("name") or ""
-
-    def remember(sessions):
-        sessions[session_id] = {"name": name, "last_used": int(time.time()), "assigned": True}
-        if rec and registry.is_live(rec, proc):
-            # Keep which process it is, or a /clear before the hook next runs
-            # finds nothing to carry.
-            sessions[session_id]["pid"] = rec["pid"]
-            sessions[session_id]["procStart"] = str(rec["procStart"])
-            memory.claim(sessions, session_id, rec["pid"], rec["procStart"], cfg)
-    memory.change_sessions(cfg, remember)
-
-    if rec and registry.is_live(rec, proc):
-        try:
-            return _write_peer(Path(rec["path"]), name)
-        except (OSError, ValueError):
-            pass
-    return name
+    return claude_session.set_name(session_id, name, cfg, proc)
 
 
 def _settings(cfg=None):

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The SessionStart hook calls pick() in process: what the picker says reaches the
-session, and a picker that fails never blocks it.
+"""The SessionStart hook end to end: what the picker says reaches the session.
+A picker that fails is tested in process, in test_claude_session.py.
 
 Run: python3 tests/test_adapters.py
 """
@@ -27,26 +27,6 @@ def check(label, condition, detail=""):
 for var in ("CAN_NAMES", "CAN_BLOCKLIST", "CAN_AREAS", "CAN_NAME", "CAN_SEED"):
     os.environ.pop(var, None)
 
-BREAK = tempfile.TemporaryDirectory()
-Path(BREAK.name, "sitecustomize.py").write_text(
-    "import importlib.abc, importlib.util, sys\n"
-    "class Wrap(importlib.abc.MetaPathFinder):\n"
-    "    def find_spec(self, name, path, target=None):\n"
-    "        if name != 'pick_name':\n"
-    "            return None\n"
-    "        sys.meta_path.remove(self)\n"
-    "        spec = importlib.util.find_spec(name)\n"
-    "        load = spec.loader.exec_module\n"
-    "        def exec_module(module):\n"
-    "            load(module)\n"
-    "            def broken(*a, **k):\n"
-    "                raise RuntimeError('the picker broke')\n"
-    "            module.pick = broken\n"
-    "        spec.loader.exec_module = exec_module\n"
-    "        return spec\n"
-    "sys.meta_path.insert(0, Wrap())\n")
-
-
 def sleeper():
     proc = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     stat = Path(f"/proc/{proc.pid}/stat").read_text()
@@ -61,7 +41,7 @@ def peer(cfg, proc, start, sid, name, source):
     return path
 
 
-def run_hook(env_extra, other_holder=None, broken=False, reserved=None, named=None, assigned=None,
+def run_hook(env_extra, other_holder=None, reserved=None, named=None, assigned=None,
              residents=None, source="user"):
     """Run the hook for a derived-label session; returns (rc, stdout, name in its peer file)."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -91,8 +71,6 @@ def run_hook(env_extra, other_holder=None, broken=False, reserved=None, named=No
                      "kind": "interactive", "name": other_holder, "nameSource": "user",
                      "procStart": ostart}))
             env = dict(os.environ, CLAUDE_CONFIG_DIR=str(cfg), HOME=tmp, **env_extra)
-            if broken:
-                env["PYTHONPATH"] = BREAK.name
             out = subprocess.run([sys.executable, str(HOOK)], capture_output=True, text=True,
                                  timeout=30, env=env, input=json.dumps(
                                      {"session_id": "s-h", "hook_event_name": "SessionStart",
@@ -133,13 +111,6 @@ rc, stdout, name = run_hook({"CAN_NAME": "Bob"}, named="Alice", assigned="Alice"
                               source="derived")
 check("CAN_NAME is applied over an old assignment that is now a resident's name",
       name == "Bob", f"{name!r} {stdout!r}")
-
-rc, stdout, name = run_hook({}, broken=True)
-check("a picker that raises does not block the session: exit 0, no output, label kept",
-      rc == 0 and stdout.strip() == "" and name == "derived-label", f"{rc} {stdout!r} {name!r}")
-rc, stdout, name = run_hook({})
-check("and the same session is named once the picker works",
-      rc == 0 and name in ("Anna", "Bea", "Cleo"), f"{rc} {name!r}")
 
 # agent-name get: the caller's CAN_NAME is not the queried session's
 with tempfile.TemporaryDirectory() as tmp:

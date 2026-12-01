@@ -52,11 +52,23 @@ def valid(name):
 MACHINE_SOURCES = ("derived", "auto", "collision")
 
 
+def by_person(rec):
+    """Whether a person named this session with /rename (`nameSource: "user"`)."""
+    return rec.get("nameSource") == "user"
+
+
+def labelled_by_us(rec):
+    """Neither Claude Code's own label nor a person's /rename: no `nameSource`.
+    Display only (`roster.py`); whether a name is replaced is `needs_name`'s."""
+    return rec.get("nameSource") is None
+
+
 def needs_name(rec, policy, assigned="", fixed="", running=False):
     """Whether the name in this peer record is Claude Code's, not a person's.
 
-    The one place the rule is decided; the hook, the status line and `adopt_all`
-    ask it and nobody else reads `nameSource`.
+    The one place the rule is decided: `claude_session` asks it for the hook,
+    the status line and `adopt_all`, and nobody outside this module reads
+    `nameSource`.
 
     - A name set with /rename (`nameSource: "user"`) is never touched.
     - `fixed` (CAN_NAME) and `assigned` (given from outside) are what the session
@@ -68,9 +80,9 @@ def needs_name(rec, policy, assigned="", fixed="", running=False):
     - Otherwise a machine label gives way, and so does any name that is not ours
       (a suffix such as `Leila-2` is ours when its base is).
     """
-    source = rec.get("nameSource")
-    if source == "user":
+    if by_person(rec):
         return False
+    source = rec.get("nameSource")
     name = rec.get("name") or ""
     if fixed:
         return name != fixed

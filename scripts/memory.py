@@ -142,9 +142,10 @@ def locked(cfg=None, timeout=None, strict=False):
         yield Memory(cfg, strict)
 
 
-def change_sessions(cfg, change, strict=True):
-    """Run change(sessions) under the lock and save, unless it returns False."""
-    with locked(cfg, strict=strict) as m:
+def change_sessions(cfg, change, strict=True, timeout=None):
+    """Run change(sessions) under the lock and save, unless it returns False.
+    `timeout` as for `locked`: None waits for ever, else a busy lock raises `Busy`."""
+    with locked(cfg, timeout, strict=strict) as m:
         if change(m.sessions) is not False:
             m.save_sessions()
 
@@ -199,7 +200,7 @@ def ran_as(rec, cfg=None):
                for e in load_map(state_dir(cfg) / "sessions.json").values())
 
 
-def carry(session_id, rec, cfg=None):
+def carry(session_id, rec, cfg=None, timeout=None):
     """Keep a session's name across a change of session id.
 
     `/clear` gives the running process a new id (measured on Claude Code
@@ -215,7 +216,8 @@ def carry(session_id, rec, cfg=None):
     pid, start = rec.get("pid"), str(rec.get("procStart") or "")
     if not session_id or not pid or not start:
         return
-    change_sessions(cfg, lambda sessions: claim(sessions, session_id, pid, start, cfg))
+    change_sessions(cfg, lambda sessions: claim(sessions, session_id, pid, start, cfg),
+                    timeout=timeout)
 
 
 def claim(sessions, session_id, pid, start, cfg=None):
@@ -273,10 +275,11 @@ def forget(session_id, cfg=None):
 def release(name, cfg=None):
     """Drop a reservation, because the name is now in the peer file.
 
-    The caller that writes the peer file itself -- the SessionStart hook -- can
-    say so the moment it lands, microseconds after choosing. Then no reservation
-    outlives its purpose, and a session that exits seconds later never keeps its
-    project locked out of its own name. The shell wrapper cannot do this: it
+    A caller that writes the peer file itself -- `claude_session` for the hook,
+    the status line and adopt_all, and the Codex hook -- says so the moment it
+    lands, microseconds after choosing. Then no reservation outlives its
+    purpose, and a session that exits seconds later never keeps its project
+    locked out of its own name. The shell wrapper cannot do this: it
     chooses before Claude exists, so it has to fall back on RESERVE_TTL.
     """
     try:
