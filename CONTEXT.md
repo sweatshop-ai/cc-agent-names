@@ -8,8 +8,9 @@ not by session id, and are not always removed when a session ends.
 `scripts/registry.py` is the only reader; agentview and claude-boss carry a
 vendored copy of it.
 
-**Live session** — a registry record whose pid exists, whose `/proc/<pid>/stat`
-start time equals the record's `procStart`, that is not a zombie, and that —
+**Live session** — a registry record whose pid exists, whose process start time
+(`/proc/<pid>/stat`, or `LC_ALL=C TZ=UTC ps -o lstart=` where there is no /proc) equals the
+record's `procStart`, that is not a zombie, and that —
 when started from a terminal (`entrypoint: cli`) — still has a controlling
 terminal. A Codex record that names a terminal client (`clientPid`,
 `clientStart`) is live only while that client is too, by the same two tests: a

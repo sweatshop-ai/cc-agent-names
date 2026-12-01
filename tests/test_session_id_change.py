@@ -26,6 +26,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import registry  # noqa: E402
 HOOK = ROOT / "hooks" / "session_start_name.py"
 AGENT_NAME = ROOT / "bin" / "agent-name"
 
@@ -53,9 +55,9 @@ class Life:
         self.real[key] = subprocess.Popen(["sleep", "300"], stdout=subprocess.DEVNULL,
                                           stderr=subprocess.DEVNULL)
         pid = self.real[key].pid
-        stat = Path(f"/proc/{pid}/stat").read_text()
+        start = registry.process(pid)["start"]
         rec = {"pid": pid, "sessionId": sid, "cwd": self.cwd, "kind": "interactive",
-               "name": name, "procStart": stat[stat.rindex(")") + 2:].split()[19]}
+               "name": name, "procStart": start}
         if source:
             rec["nameSource"] = source
         self.path(key).write_text(json.dumps(rec))
@@ -309,7 +311,7 @@ rec.update(sessionId="s-new", name="derived-label", nameSource="derived")
 life.path("w").write_text(json.dumps(rec))
 # The entry names an earlier process with this pid: same pid, another start time.
 sess = json.loads((life.cfg / "agent-names" / "sessions.json").read_text())
-sess["s-old"]["procStart"] = str(int(rec["procStart"]) - 1)
+sess["s-old"]["procStart"] = rec["procStart"] + "-earlier"
 (life.cfg / "agent-names" / "sessions.json").write_text(json.dumps(sess))
 life.fire("s-new", "SessionStart", "startup")
 check("the same pid with another start time does not inherit the name",

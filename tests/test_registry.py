@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""The session registry, read against a throwaway config dir and a fake /proc.
+"""The session registry, read against a throwaway config dir and fake processes.
 
 Run: python3 tests/test_registry.py
 
 Every case builds its own CLAUDE_CONFIG_DIR with peer files in `sessions/`,
-and its own /proc tree with a `stat` per pid, so liveness is decided by the
-files the test wrote and never by what happens to be running on the machine.
+and its own table of processes (see fake_processes), so liveness is decided by
+what the test wrote and never by what happens to be running on the machine.
 """
 import json
 import os
@@ -16,11 +16,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+import fake_processes  # noqa: E402
 import registry  # noqa: E402
 
 failures = []
 
-PTS = (136 << 8) | 4          # /dev/pts/4, as the kernel numbers it
+PTS = fake_processes.PTS
 
 
 def check(label, condition, detail=""):
@@ -30,7 +31,7 @@ def check(label, condition, detail=""):
 
 
 class World:
-    """A config dir and a /proc, both empty until a test fills them."""
+    """A config dir and a process table, both empty until a test fills them."""
 
     def __init__(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -38,16 +39,10 @@ class World:
         self.cfg = base / "claude"
         self.proc = base / "proc"
         (self.cfg / "sessions").mkdir(parents=True)
-        self.proc.mkdir()
+        fake_processes.world(self.proc)
 
     def process(self, pid, start=1000, state="S", tty=PTS, ppid=1):
-        d = self.proc / str(pid)
-        d.mkdir()
-        # Fields after the command: state ppid pgrp session tty_nr ... and
-        # starttime is the 20th of them (field 22 of the whole line). The
-        # command carries a space and a parenthesis on purpose.
-        rest = [state, str(ppid), "0", "0", str(tty)] + ["0"] * 14 + [str(start)] + ["0"] * 30
-        (d / "stat").write_text(f"{pid} (claude (x) y) " + " ".join(rest) + "\n")
+        fake_processes.add(self.proc, pid, start, state, tty, ppid)
 
     def peer(self, pid, sid, start=1000, **over):
         rec = {"pid": pid, "sessionId": sid, "cwd": "/tmp/project",
@@ -153,13 +148,12 @@ check("transcript_of answers None when there is none",
       registry.transcript_of({"sessionId": "s-none", "cwd": "/x"}, cfg=w.cfg) is None)
 w.close()
 
-# --- the CLI, against the real /proc ------------------------------------------
+# --- the CLI, against real processes ------------------------------------------
 
 w = World()
 child = subprocess.Popen(["sleep", "30"])
 try:
-    stat = Path(f"/proc/{child.pid}/stat").read_text()
-    start = stat[stat.rindex(")") + 2:].split()[19]
+    start = registry.process(child.pid)["start"]
     w.peer(child.pid, "s-child", start=start, entrypoint="sdk-cli")
     w.peer(child.pid + 100000, "s-dead")
     env = dict(os.environ, CLAUDE_CONFIG_DIR=str(w.cfg))
@@ -185,18 +179,40 @@ w.close()
 
 # --- the process interface ------------------------------------------------------
 
-w = World()
-w.process(100, start=5000, state="T", tty=PTS, ppid=50)
-info = registry.process(100, proc=w.proc)
-check("process() reports state, parent, start time and terminal",
-      info == {"pid": 100, "state": "T", "ppid": 50, "tty": PTS, "start": "5000"}, repr(info))
-check("process() answers None for a pid with no /proc entry, or a garbled pid",
-      registry.process(999, proc=w.proc) is None and registry.process("x", proc=w.proc) is None)
-(w.proc / "300").mkdir()
-(w.proc / "300" / "stat").write_text("300 (short) S 1 0\n")
-check("process() answers None for a stat line too short to hold a start time",
-      registry.process(300, proc=w.proc) is None)
-w.close()
+# The /proc reader itself, so here (and only here) a stat line is written.
+with tempfile.TemporaryDirectory() as tmp:
+    proc = Path(tmp)
+    for pid, line in ((100, "100 (claude (x) y) T 50 0 0 34820 " + "0 " * 14 + "5000 0"),
+                      (300, "300 (short) S 1 0")):
+        (proc / str(pid)).mkdir()
+        (proc / str(pid) / "stat").write_text(line + "\n")
+    info = registry.process(100, proc=proc)
+    check("process() reports state, parent, start time and terminal",
+          info == {"pid": 100, "state": "T", "ppid": 50, "tty": 34820, "start": "5000"}, repr(info))
+    check("process() answers None for a pid with no /proc entry, or a garbled pid",
+          registry.process(999, proc=proc) is None and registry.process("x", proc=proc) is None)
+    check("process() answers None for a stat line too short to hold a start time",
+          registry.process(300, proc=proc) is None)
+    check("a tree the caller names is never swapped for the system's own processes",
+          registry.process(os.getpid(), proc=proc) is None)
+
+real_exists = Path.exists
+
+
+def denied(self, *a, **k):
+    if str(self).endswith("self/stat"):
+        raise PermissionError(13, "denied", str(self))
+    return real_exists(self, *a, **k)
+
+
+Path.exists = denied
+try:
+    answer = registry.has_proc()
+except OSError as err:
+    answer = err
+finally:
+    Path.exists = real_exists
+check("a /proc that refuses a look is no /proc, not a crash", answer is False, repr(answer))
 
 w = World()
 w.process(1, ppid=0)
@@ -377,13 +393,6 @@ finally:
     registry.process = real_process
 check("a walk whose parent changed under it ends instead of answering for the old parent",
       got is None, repr(got))
-w.close()
-
-w = World()
-w.peer(100, "s-mac", start=5000)
-hit = registry.own(pid=600, cfg=w.cfg, proc=w.cfg / "no-proc-here", env={"CLAUDE_CODE_SESSION_ID": "s-mac"})
-check("where there is no /proc the session-id fallback still answers",
-      hit and hit["sessionId"] == "s-mac", repr(hit))
 w.close()
 
 # --- no client reaches into the module ----------------------------------------------

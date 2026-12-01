@@ -532,9 +532,9 @@ Claude Code ≥ 2.1 and `python3`. The hook path works on Linux, macOS and
 Windows; the optional shell wrapper needs bash or zsh, and warns rather than
 going quiet if it is sourced from anything else.
 
-Tested on Linux, under bash 5.2 and zsh 5.9. macOS is not yet verified end to
-end. [#1](https://github.com/sweatshop-ai/cc-agent-names/issues/1) tracks
-that.
+Tested on Linux, under bash 5.2 and zsh 5.9. CI also runs the tests on macOS;
+installing and running on a real Mac is not yet verified end to end. The Codex
+adapter is Linux only.
 
 ## License
 

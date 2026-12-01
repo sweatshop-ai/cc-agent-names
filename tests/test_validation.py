@@ -16,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+import registry  # noqa: E402
 import naming  # noqa: E402
 
 PICK = ROOT / "scripts" / "pick_name.py"
@@ -153,11 +154,11 @@ def run_hook(name, source="user", kind="interactive", **env):
     w = World(["Dara", "Bea"])
     live = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        stat = Path(f"/proc/{live.pid}/stat").read_text()
+        start = registry.process(live.pid)["start"]
         peer = w.cfg / "sessions" / f"{live.pid}.json"
         rec = {"pid": live.pid, "sessionId": "s-h", "cwd": "/tmp/proj", "kind": kind,
                "name": name, "nameSource": source,
-               "procStart": stat[stat.rindex(")") + 2:].split()[19]}
+               "procStart": start}
         peer.write_text(json.dumps(rec))
         out = subprocess.run([sys.executable, str(HOOK)], capture_output=True, text=True, timeout=30,
                              env=w.env(**env), input=json.dumps(
@@ -186,8 +187,7 @@ def run_codex(name):
     w = World(["Dara", "Bea"])
     live = subprocess.Popen(["sleep", "60"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        stat = Path(f"/proc/{live.pid}/stat").read_text()
-        start = stat[stat.rindex(")") + 2:].split()[19]
+        start = registry.process(live.pid)["start"]
         (w.cfg / "sessions" / f"codex-{live.pid}-s-c.json").write_text(json.dumps({
             "pid": live.pid, "procStart": start, "sessionId": "s-c", "cwd": "/tmp/proj",
             "name": name, "kind": "codex", "entrypoint": "codex"}))
@@ -201,9 +201,12 @@ def run_codex(name):
         w.close()
 
 
-check("the Codex hook says nothing about a record that holds an invalid name",
-      run_codex(INJECTION).strip() == "")
-check("and still tells a Codex session holding Zoë its name", "Zoë" in run_codex("Zoë"))
+if registry.has_proc():
+    check("the Codex hook says nothing about a record that holds an invalid name",
+          run_codex(INJECTION).strip() == "")
+    check("and still tells a Codex session holding Zoë its name", "Zoë" in run_codex("Zoë"))
+else:
+    print("skipped: the Codex hook is Linux only")
 
 print()
 if failures:

@@ -119,6 +119,17 @@ class CodexSession(unittest.TestCase):
         self.assertIn("Linux only", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
+    def test_an_empty_proc_directory_sweeps_nothing(self):
+        self.hook("SessionStart")
+        empty = self.tmp / "empty-proc"
+        empty.mkdir()
+        r = self._run_py("import io\nc.PROC = %r\n"
+                         "sys.exit(c.main(['1'], io.StringIO(json.dumps({'hook_event_name': 'SessionStart',"
+                         " 'session_id': 'x', 'cwd': '/'}))))" % str(empty))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("Linux only", r.stderr)
+        self.assertTrue(self.record().exists())
+
     def test_end_releases_the_name(self):
         self.hook("SessionStart")
         self.assertTrue(self.record().exists())
@@ -146,41 +157,44 @@ class CodexSession(unittest.TestCase):
                 self.assertEqual(list((self.cfg / "sessions").iterdir()), [])
         self.assertFalse((self.cfg.parent / "escape.json").exists())
 
-    def _fake_proc(self, chain, comms):
-        """A /proc where `chain` is the ancestry of the hook, nearest first."""
-        proc = self.tmp / "fakeproc"
-        for i, pid in enumerate(chain):
-            ppid = chain[i + 1] if i + 1 < len(chain) else 0
-            d = proc / str(pid)
-            d.mkdir(parents=True)
-            (d / "stat").write_text(f"{pid} (x) S {ppid} " + " ".join(["0"] * 40))
-            (d / "comm").write_text(comms[i] + "\n")
-        (proc / "self").mkdir()
-        (proc / "self" / "stat").write_text("1 (x) S 0")
-        return proc
+    @staticmethod
+    def _fake_processes(procs):
+        """Code that gives `c` these processes: {pid: (comm, tty, start, cwd, ppid)}."""
+        return ("P = %r\n"
+                "def process(pid, proc='/proc'):\n"
+                "    if pid not in P: return None\n"
+                "    comm, tty, start, cwd, ppid = P[pid]\n"
+                "    return {'pid': pid, 'state': 'S', 'ppid': ppid, 'tty': tty, 'start': str(start)}\n"
+                "c.registry.process = process\n"
+                "c.registry.comm = lambda pid, proc='/proc': P.get(pid, ('',))[0]\n"
+                "c.registry.cwd = lambda pid, proc='/proc': P[pid][3] if pid in P else None\n"
+                "c.registry.pids = lambda proc='/proc': list(P)\n") % (procs,)
 
-    def _walk(self, proc, hook_ppid):
-        code = ("import sys, os; sys.path.insert(0, %r); import codex_session as c\n"
-                "c.PROC = %r; os.getppid = lambda: %d\n"
-                "try: print(c.codex_pid())\n"
-                "except RuntimeError as e: print('ERR', e)\n") % (
-                    str(ROOT / "scripts"), str(proc), hook_ppid)
-        return subprocess.run([sys.executable, "-c", code], capture_output=True,
-                              text=True, env=self.env, timeout=30).stdout.strip()
+    def _fake_chain(self, chain, comms):
+        """Processes where `chain` is the ancestry of the hook, nearest first."""
+        return self._fake_processes({
+            pid: (comms[i], 0, 0, None, chain[i + 1] if i + 1 < len(chain) else 0)
+            for i, pid in enumerate(chain)})
+
+    def _walk(self, fake, hook_ppid):
+        r = self._run_py("%sos.getppid = lambda: %d\n"
+                         "try: print(c.codex_pid())\n"
+                         "except RuntimeError as e: print('ERR', e)" % (fake, hook_ppid))
+        return r.stdout.strip()
 
     def test_no_codex_ancestor_is_a_clear_error(self):
-        proc = self._fake_proc([40, 30, 1], ["bash", "node", "systemd"])
+        proc = self._fake_chain([40, 30, 1], ["bash", "node", "systemd"])
         self.assertIn("ERR No Codex ancestor", self._walk(proc, 40))
         r = self.hook("SessionStart", pid=False, env={**self.env, "PATH": os.environ["PATH"]})
         # The real tree: whatever it is, the outcome is a clean exit, never a traceback.
         self.assertNotIn("Traceback", r.stderr)
 
     def test_codex_as_pid_1_is_found(self):
-        proc = self._fake_proc([40, 1], ["bash", "codex"])
+        proc = self._fake_chain([40, 1], ["bash", "codex"])
         self.assertEqual(self._walk(proc, 40), "1")
 
     def test_a_release_binary_name_counts_as_codex(self):
-        proc = self._fake_proc([40, 1], ["bash", "codex-x86_64-unknown-linux-musl"])
+        proc = self._fake_chain([40, 1], ["bash", "codex-x86_64-unknown-linux-musl"])
         self.assertEqual(self._walk(proc, 40), "1")
 
     def test_a_name_held_by_a_codex_session_is_taken_for_the_claude_pick(self):
@@ -258,8 +272,9 @@ class CodexSession(unittest.TestCase):
 
     @staticmethod
     def _start(pid):
-        text = Path(f"/proc/{pid}/stat").read_text()
-        return text[text.rindex(")") + 2:].split()[19]
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import registry
+        return registry.process(pid)["start"]
 
     def test_the_codex_ancestor_is_found_when_no_pid_is_given(self):
         fake = self.tmp / "codex"
@@ -279,37 +294,22 @@ class CodexSession(unittest.TestCase):
 
     # --- a record follows its session's client, not the app-server daemon -----
 
-    def _run_py(self, body, proc=None):
+    def _run_py(self, body):
         """Run `body` in an interpreter that has codex_session imported as `c`."""
         code = ("import sys, os, json; sys.path.insert(0, %r); import codex_session as c\n%s\n"
-                % (str(ROOT / "scripts"), ("c.PROC = %r\n" % str(proc) if proc else "") + body))
+                % (str(ROOT / "scripts"), body))
         return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                               env=self.env, timeout=30)
 
-    def _tui_proc(self, procs):
-        """A fake /proc. `procs`: {pid: (comm, tty, start, cwd, ppid)}."""
-        proc = self.tmp / "tuiproc"
-        for pid, (comm, tty, start, cwd, ppid) in procs.items():
-            d = proc / str(pid)
-            d.mkdir(parents=True)
-            rest = ["S", str(ppid), "0", "0", str(tty)] + ["0"] * 14 + [str(start)] + ["0"] * 30
-            (d / "stat").write_text(f"{pid} ({comm}) " + " ".join(rest) + "\n")
-            (d / "comm").write_text(comm + "\n")
-            if cwd:
-                (d / "cwd").symlink_to(cwd)
-        (proc / "self").mkdir(exist_ok=True)
-        (proc / "self" / "stat").write_text("1 (x) S 0")
-        return proc
-
-    def _client(self, proc, cwd, daemon, taken="[]", parent=999):
-        r = self._run_py("os.getppid = lambda: %d\n"
+    def _client(self, fake, cwd, daemon, taken="[]", parent=999):
+        r = self._run_py("%sos.getppid = lambda: %d\n"
                          "print(json.dumps(c.client_for(%r, %d, set(map(tuple, %s)))))"
-                         % (parent, cwd, daemon, taken), proc)
+                         % (fake, parent, cwd, daemon, taken))
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
     def test_the_client_is_the_terminal_codex_in_the_session_cwd(self):
-        proc = self._tui_proc({
+        proc = self._fake_processes({
             100: ("codex", 0, 10, None, 1),                       # the daemon: no terminal
             200: ("codex", 34817, 20, "/tmp/project", 1),         # a TUI elsewhere in time
             201: ("codex", 34818, 30, "/tmp/other", 1),           # another cwd
@@ -319,7 +319,7 @@ class CodexSession(unittest.TestCase):
         self.assertEqual(self._client(proc, "/tmp/project", 100), [200, "20"])
 
     def test_two_tuis_in_one_cwd_are_told_apart_by_what_is_taken(self):
-        proc = self._tui_proc({
+        proc = self._fake_processes({
             100: ("codex", 0, 10, None, 1),
             200: ("codex", 34817, 20, "/tmp/project", 1),
             201: ("codex", 34818, 30, "/tmp/project", 1),
@@ -332,7 +332,7 @@ class CodexSession(unittest.TestCase):
         self.assertEqual(self._client(proc, "/tmp/project", 100, both), [201, "30"])
 
     def test_an_ancestor_tui_is_the_client_when_the_server_runs_below_it(self):
-        proc = self._tui_proc({
+        proc = self._fake_processes({
             300: ("codex", 34817, 20, "/tmp/project", 1),         # the TUI
             301: ("codex", 0, 21, None, 300),                     # its embedded app-server
             999: ("python3", 0, 50, None, 301),
@@ -340,7 +340,7 @@ class CodexSession(unittest.TestCase):
         self.assertEqual(self._client(proc, "/tmp/project", 301), [300, "20"])
 
     def test_no_terminal_codex_means_no_client(self):
-        proc = self._tui_proc({100: ("codex", 0, 10, None, 1), 999: ("python3", 0, 50, None, 100)})
+        proc = self._fake_processes({100: ("codex", 0, 10, None, 1), 999: ("python3", 0, 50, None, 100)})
         self.assertIsNone(self._client(proc, "/tmp/project", 100))
 
     def _start_with_client(self, sid, daemon, client):

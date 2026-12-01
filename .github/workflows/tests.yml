@@ -30,9 +30,6 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Run every test script
         shell: bash
-        # macOS failures are tracked on issue #1 (Linux-only /proc); with the
-        # step tolerated the job reads green. Remove this line when #1 is fixed.
-        continue-on-error: ${{ startsWith(matrix.os, 'macos') }}
         run: |
           set -u
           failed=0
