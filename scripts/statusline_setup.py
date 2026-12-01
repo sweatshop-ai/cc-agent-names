@@ -4,9 +4,9 @@ Claude Code takes only `agent` and `subagentStatusLine` from a plugin's
 settings, so the SessionStart hook does it: once, and never over a status line
 the user already has.
 """
+import fcntl
 import json
 import os
-import shlex
 from pathlib import Path
 
 import statusline_launcher as launcher
@@ -34,20 +34,6 @@ def put(path, text, mode=None):
         launcher.write_atomic(path, text, mode)
 
 
-def is_agent_names(command):
-    """Whether a statusLine command already runs this plugin's renderer."""
-    try:
-        parts = shlex.split(command)
-    except ValueError:
-        parts = []
-    # Any word: `python3 .../statusline.py` runs it as much as the path alone.
-    for path in (Path(part).expanduser() for part in [*parts, command]):
-        if path.name == launcher.NAME and (
-                (path.parent / "claude_session.py").exists() or "agent-names" in str(path)):
-            return True
-    return False
-
-
 def on_session_start(cfg):
     """Wire the status line if that was never settled. Returns what the session
     should tell the user, or ""."""
@@ -58,37 +44,46 @@ def on_session_start(cfg):
     state = Path(os.path.abspath(cfg)) / "agent-names"
     state.mkdir(parents=True, exist_ok=True)
     # Refreshed at every start, so the launcher follows the plugin's updates.
-    put(state / launcher.NAME,
+    put(state / launcher.RENDERER,
         (root / "scripts" / "statusline_launcher.py").read_text(encoding="utf-8"), 0o755)
     put(state / "plugin-root", f"{root}\n")
     marker = state / MARKER
-    try:
-        marker.touch(exist_ok=False)     # claims it: sessions start side by side
-    except FileExistsError:
-        return ""
-    try:
-        return wire(state)
-    except Exception:
-        marker.unlink()                  # nothing was settled; the next start tries
-        raise
+    # Sessions start side by side; the lock goes with the process, killed or not.
+    with open(state / f"{MARKER}.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if marker.exists():
+            return ""
+        note = wire(state)
+        marker.touch()      # only once settled: a failed or killed start retries
+        return note
 
 
 def wire(state):
     settings_path = state.parent / "settings.json"
-    current = launcher.load(settings_path).get("statusLine")
+    settings = launcher.load(settings_path)
+    current = settings.get("statusLine")
     ours = launcher.command_for(state)
     if current is None:
+        # install.sh run before the marker existed, WRAP_STATUSLINE=0: its choice stands.
+        if "session_start_name.py" in json.dumps(settings.get("hooks", {})):
+            return ""
         # An inner command remembered from an earlier install is not brought back.
         config = launcher.load(state / "config.json")
         if config.pop("statusline", None) is not None:
             config.pop("statusline_original", None)
             config.pop("fast", None)
             launcher.write_atomic(state / "config.json", json.dumps(config, indent=2))
-        launcher.set_status_line(
-            settings_path, lambda _: {"type": "command", "command": ours, "padding": 0})
-        return ""
+        new = {"type": "command", "command": ours, "padding": 0}
+        current = launcher.set_status_line(
+            settings_path, lambda line: new if line is None else line)
     command = launcher.command_of(current)
-    if command == ours or is_agent_names(command):
+    if command == ours:
+        return ""
+    if launcher.in_plugin_cache(command):
+        return ("Tell the user once: their status line runs agent-names from a versioned "
+                "path that the next plugin update breaks. To move it to a stable one: "
+                f"python3 {ours} --wrap")
+    if launcher.renderers(command):
         return ""
     return ("Tell the user once: agent-names left their status line as it is, so it does "
             f"not show the session name. To put the name in front of it: python3 {ours} "

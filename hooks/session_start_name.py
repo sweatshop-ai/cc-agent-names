@@ -103,11 +103,11 @@ def main():
     # The status line does not depend on the name, and what it has to say is said
     # once, so it goes out even when this session gets no name.
     note = wire_statusline(cfg) if event == "SessionStart" else ""
-    if not name_session(payload, session_id, event, settings, note) and note:
+    if not tell_name(payload, session_id, event, settings, note) and note:
         say(note, event)
 
 
-def name_session(payload, session_id, event, settings, note):
+def tell_name(payload, session_id, event, settings, note):
     """Name the session and tell it; whether anything, `note` included, was said."""
     cfg = settings.cfg
     path, rec = peer_file(session_id, cfg)

@@ -254,9 +254,120 @@ def uninstall_sh_wrapped(cfg):
           str(settings(cfg)))
 
 
+def launch(cfg, *args):
+    subprocess.run([sys.executable, str(cfg / "agent-names" / "statusline.py"), *args],
+                   env=env_for(cfg), check=True, capture_output=True, timeout=60)
+
+
+def wrap_over_install_sh(cfg):
+    hook(cfg, plugin(cfg))
+    script(cfg, "install.sh", NO_HOOK="1")
+    before = snapshot(cfg)
+    launch(cfg, "--wrap")
+    check("--wrap never wraps this plugin's own renderer",
+          snapshot(cfg) == before and not our_config(cfg).get("statusline"), str(our_config(cfg)))
+
+
+def hand_set_cache_path(cfg):
+    root = plugin(cfg)
+    command = f"'{root}/scripts/statusline.py'"
+    (cfg / "settings.json").write_text(json.dumps(
+        {"statusLine": {"type": "command", "command": command}}))
+    before = snapshot(cfg)
+    told = hook(cfg, root)
+    check("a hand-set versioned path is left, and the user told it will break",
+          snapshot(cfg) == before and "--wrap" in told, told)
+    launch(cfg, "--wrap")
+    check("--wrap replaces it with the stable one, wrapping nothing",
+          str(cfg / "plugins") not in settings(cfg)["statusLine"]["command"]
+          and bar(cfg) == "Yuki", bar(cfg))
+    (cfg / "settings.json").write_text(json.dumps(
+        {"statusLine": {"type": "command", "command": command}}))
+    script(cfg, "install.sh", NO_HOOK="1")
+    check("install.sh does not wrap it either", not our_config(cfg).get("statusline"),
+          str(our_config(cfg)))
+
+
+def disabled_plugin(cfg):
+    hook(cfg, plugin(cfg))
+    data = settings(cfg)
+    data["enabledPlugins"] = {"agent-names@mkt": False}
+    (cfg / "settings.json").write_text(json.dumps(data))
+    check("a disabled plugin does not render", bar(cfg) == "", bar(cfg))
+
+
+def wrapped_pipeline(cfg):
+    (cfg / "settings.json").write_text(json.dumps(
+        {"statusLine": {"type": "command", "command": "echo ccstatusline | tr a-z A-Z"}}))
+    hook(cfg, plugin(cfg))
+    launch(cfg, "--wrap")
+    check("a pipeline is run as written, not rendered natively", not our_config(cfg)["fast"])
+
+
+def checkout_install_without_statusline(cfg):
+    (cfg / "settings.json").write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [
+        {"type": "command", "command": "/x/cc-agent-names/hooks/session_start_name.py"}]}]}}))
+    before = snapshot(cfg)
+    hook(cfg, plugin(cfg))
+    check("an earlier install.sh without a statusline stays without one", snapshot(cfg) == before)
+
+
+def killed_before_writing(cfg):
+    root = plugin(cfg)
+    (cfg / "settings.json").write_text("{}")
+    code = ("import os, sys\n"
+            f"sys.path.insert(0, {str(root / 'scripts')!r})\n"
+            "import statusline_setup as s\n"
+            "s.launcher.set_status_line = lambda *a: os._exit(9)\n"
+            "from pathlib import Path\n"
+            f"s.on_session_start(Path({str(cfg)!r}))\n")
+    r = subprocess.run([sys.executable, "-c", code], env=env_for(cfg, CLAUDE_PLUGIN_ROOT=str(root)),
+                       capture_output=True, text=True, timeout=60)
+    s_marker = cfg / "agent-names" / "statusline-wired"
+    check("a hook killed before the write settles nothing",
+          r.returncode in (0, 1, 9) and not s_marker.exists(), r.stderr)
+
+
+def set_meanwhile(cfg):
+    root = plugin(cfg)
+    (cfg / "settings.json").write_text("{}")
+    mine = {"type": "command", "command": "echo mine"}
+    code = ("import json, sys\n"
+            f"sys.path.insert(0, {str(root / 'scripts')!r})\n"
+            "import statusline_setup as s\n"
+            "from pathlib import Path\n"
+            "real = s.launcher.set_status_line\n"
+            "def late(path, change):\n"
+            f"    Path(path).write_text(json.dumps({{'statusLine': {mine!r}}}))\n"
+            "    real(path, change)\n"
+            "s.launcher.set_status_line = late\n"
+            f"s.on_session_start(Path({str(cfg)!r}))\n")
+    subprocess.run([sys.executable, "-c", code], env=env_for(cfg, CLAUDE_PLUGIN_ROOT=str(root)),
+                   check=True, capture_output=True, timeout=60)
+    check("a status line set meanwhile is not overwritten", settings(cfg)["statusLine"] == mine,
+          str(settings(cfg)))
+
+
+def shipped_command(cfg):
+    root = plugin(cfg)
+    command = json.loads((root / "hooks" / "hooks.json").read_text())[
+        "hooks"]["SessionStart"][0]["hooks"][0]["command"]
+    record(cfg, "s-1")
+    # Claude Code substitutes the placeholder, then a shell runs the line.
+    r = subprocess.run(command.replace("${CLAUDE_PLUGIN_ROOT}", str(root)), shell=True,
+                       input=json.dumps({"session_id": "s-1", "hook_event_name": "SessionStart"}),
+                       env=env_for(cfg, CLAUDE_PLUGIN_ROOT=str(root)), capture_output=True,
+                       text=True, timeout=60)
+    check("the shipped hook command runs from a path with a space",
+          r.returncode == 0 and (cfg / "settings.json").exists(), r.stderr)
+
+
 for fn in (fresh_install, no_settings_file, existing_status_line, plugin_update, not_a_plugin,
            unreadable_settings, linked_settings, install_sh_after_the_hook, hook_after_install_sh,
-           install_sh_without_statusline, uninstall_sh, uninstall_sh_wrapped):
+           install_sh_without_statusline, uninstall_sh, uninstall_sh_wrapped, wrap_over_install_sh,
+           hand_set_cache_path, disabled_plugin, wrapped_pipeline,
+           checkout_install_without_statusline, killed_before_writing, set_meanwhile,
+           shipped_command):
     case(fn)
 
 print()

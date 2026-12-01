@@ -178,6 +178,11 @@ session that starts after the install (a session already open does not count):
   python3 ~/.claude/agent-names/statusline.py --wrap
   ```
 
+If yours runs agent-names by a path inside the plugin cache, the same command
+moves it to the stable one. Disabling the plugin in your user settings stops the
+name from rendering. If an earlier `install.sh` registered its hook without a
+statusline, none is added.
+
 This happens once. `~/.claude/agent-names/statusline-wired` records it, so a
 statusline you remove stays removed; delete that file to have it set up again.
 (Under `CLAUDE_CONFIG_DIR`, read that directory for `~/.claude`.)
@@ -190,7 +195,8 @@ python3 ~/.claude/agent-names/statusline.py --remove
 ```
 
 It restores the statusline you had, or removes the key if you had none.
-`./uninstall.sh` from a checkout does the same. If you uninstall the plugin
+`./uninstall.sh` from a checkout does the same (and where only `install.sh` ever
+set the statusline, forgets that, so a later plugin install sets it up). If you uninstall the plugin
 without it, the line shows your own statusline if you wrapped one and is empty
 otherwise.
 

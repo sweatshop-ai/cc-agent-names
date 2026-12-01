@@ -45,14 +45,14 @@ PY
 done
 fi
 
-# Removed means removed: the hook of a plugin install must not wire it again.
-mkdir -p "$STATE"
-touch "$STATE/statusline-wired"
+# Where a plugin install has run, its marker stays: removed means removed. Where
+# only install.sh settled it, forget that, so a later plugin install sets it up.
+[[ -f $STATE/plugin-root ]] || rm -f "$STATE/statusline-wired"
 
 if [[ -f $SETTINGS ]]; then
     cp "$SETTINGS" "$SETTINGS.bak.agent-names-uninstall.$(date +%s)"
     ROOT="$ROOT" SETTINGS="$SETTINGS" STATE="$STATE" python3 <<'PY'
-import json, os, shlex
+import json, os, shlex, sys
 
 root, settings_path, state = os.environ["ROOT"], os.environ["SETTINGS"], os.environ["STATE"]
 wrapper = f"{root}/scripts/statusline.py"
@@ -106,7 +106,9 @@ if not settings.get("hooks"):
 _sl = settings.get("statusLine")
 _sl_cmd = _sl.get("command", "") if isinstance(_sl, dict) else ""
 # The status line a plugin install set, or this checkout's.
-launcher = shlex.quote(os.path.join(os.path.abspath(state), "statusline.py"))
+sys.path.insert(0, f"{root}/scripts")
+import statusline_launcher
+launcher = statusline_launcher.command_for(state)
 if _sl_cmd in (wrapper, shlex.quote(wrapper), launcher):
     inner = ""
     try:
